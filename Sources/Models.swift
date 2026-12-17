@@ -104,8 +104,8 @@ enum TextEncodingOption: String, CaseIterable, Codable {
         case .autoDetect:
             return string.data(using: .utf8, allowLossyConversion: false)
         default:
+            // v3.25.1: 表せない文字を「?」に置き換える lossy 変換はしない。nil を返して呼び出し側で警告する
             return string.data(using: self.nsEncoding, allowLossyConversion: false)
-                ?? string.data(using: self.nsEncoding, allowLossyConversion: true)
         }
     }
 
@@ -587,6 +587,8 @@ final class DocumentTab {
     var lastKnownModDate: Date?
     var isTailFollowEnabled: Bool = false
     var lastTailFileSize: UInt64 = 0
+    /// v3.25.1: tail -f で大きなファイルの末尾だけを読み込んでいるとき true。上書き保存を禁止するために使う
+    var isPartialContent: Bool = false
 
     var isDirty: Bool { text != savedText }
 

@@ -1399,22 +1399,29 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
 
         guard forceScrollBottom || sizeChanged || modChanged else { return }
 
+        // v3.25.1: 追従中に手で編集した内容がある場合は、ディスクの内容で黙って上書きしない
+        if tab.isDirty && !forceScrollBottom { return }
+
         let maxTailBytes: UInt64 = 8_000_000
         var rawData: Data?
+        var isPartial = false
         if diskSize > maxTailBytes, let fh = try? FileHandle(forReadingFrom: url) {
             defer { try? fh.close() }
             try? fh.seek(toOffset: diskSize - maxTailBytes)
             rawData = try? fh.readToEnd()
+            isPartial = true
         } else {
             rawData = try? Data(contentsOf: url)
         }
         guard let data = rawData else { return }
 
-        let (decoded, enc) = TextEncodingOption.decode(data: data, forced: .autoDetect)
+        // 途中から読んだ場合は先頭の文字が欠けて判別を誤りやすいので、今の文字コードのまま読む
+        let (decoded, enc) = TextEncodingOption.decode(data: data, forced: isPartial ? tab.encoding : .autoDetect)
         let changedText = (decoded != tab.text)
         tab.text = decoded
         tab.encoding = enc
         tab.lineEnding = LineEndingOption.detect(in: decoded)
+        tab.isPartialContent = isPartial
         tab.markSaved()
 
         guard index == activeTabIndex else { return }
@@ -2012,6 +2019,7 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
         tab.text = decoded
         tab.encoding = enc
         tab.lineEnding = LineEndingOption.detect(in: decoded)
+        tab.isPartialContent = false
         tab.markSaved()
         if index == activeTabIndex {
             selectTab(at: index)
@@ -2080,16 +2088,17 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
     @discardableResult
     func saveTabSynchronously(_ tab: DocumentTab) -> Bool {
         if let url = tab.fileURL {
-            writeTab(tab, to: url)
-            return !tab.isDirty
+            return writeTab(tab, to: url) && !tab.isDirty
         } else {
             let p = NSSavePanel()
             let base = tab.title.replacingOccurrences(of: "(", with: "").replacingOccurrences(of: ")", with: "")
             p.nameFieldStringValue = base.contains(".") ? base : (base + ".txt")
             if p.runModal() == .OK, let url = p.url {
+                // v3.25.1: 書き込みに成功したときだけファイルの紐付けを更新する
+                guard writeTab(tab, to: url) else { return false }
                 tab.fileURL = url
                 tab.title = url.lastPathComponent
-                writeTab(tab, to: url)
+                tab.markSaved()
                 if let idx = tabs.firstIndex(where: { $0.id == tab.id }), idx == activeTabIndex {
                     selectTab(at: activeTabIndex)
                 } else {
@@ -2110,31 +2119,108 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
         let base = activeTab.title.replacingOccurrences(of: "(", with: "").replacingOccurrences(of: ")", with: "")
         p.nameFieldStringValue = base.contains(".") ? base : (base + ".txt")
         if p.runModal() == .OK, let url = p.url {
-            activeTab.fileURL = url
-            activeTab.title = url.lastPathComponent
-            writeTab(activeTab, to: url)
+            let tab = activeTab
+            guard writeTab(tab, to: url) else { return }
+            tab.fileURL = url
+            tab.title = url.lastPathComponent
+            tab.isPartialContent = false
+            tab.markSaved()
             selectTab(at: activeTabIndex)
         }
     }
 
-    private func writeTab(_ tab: DocumentTab, to url: URL) {
+    private func showSaveErrorAlert(title: String, detail: String) {
+        NSSound.beep()
+        let a = NSAlert()
+        a.alertStyle = .critical
+        a.messageText = title
+        a.informativeText = detail
+        a.runModal()
+    }
+
+    /// v3.25.1: 書き込みに成功したときだけ true を返し、保存済み (markSaved) にする。
+    /// 以前は `try?` でエラーを捨てていたため、保存に失敗しても未保存マークが消えていた。
+    @discardableResult
+    private func writeTab(_ tab: DocumentTab, to url: URL) -> Bool {
+        // tail -f で末尾だけ読み込んでいるタブを保存すると、ファイルの先頭が消えてしまうため拒否する
+        if tab.isPartialContent && tab.fileURL?.standardizedFileURL == url.standardizedFileURL {
+            showSaveErrorAlert(
+                title: "このタブはファイルの末尾だけを表示しています",
+                detail: "ログ追従 (tail -f) 中の大きなファイルは末尾のみを読み込んでいるため、上書き保存するとファイルの先頭が失われます。保存が必要な場合は、ログ追従を止めてファイルを開き直してください。"
+            )
+            return false
+        }
+
+        // 改行コード: 「混在」はステータスバーの表示どおり CRLF として保存する (以前は LF になっていた)
+        let lf = tab.text.replacingOccurrences(of: "\r\n", with: "\n")
+        let finalStr = (tab.lineEnding == .lf) ? lf : lf.replacingOccurrences(of: "\n", with: "\r\n")
+
+        var saveEncoding = tab.encoding
+        var data = saveEncoding.encode(string: finalStr)
+        if data == nil {
+            // 選択中の文字コードで表せない文字 (絵文字など) がある。黙って「?」にせず、利用者に選んでもらう
+            let a = NSAlert()
+            a.alertStyle = .warning
+            a.messageText = "「\(saveEncoding.rawValue)」で表せない文字が含まれています"
+            a.informativeText = "このまま保存すると一部の文字が失われるため、保存を中止しました。UTF-8 で保存しますか？"
+            a.addButton(withTitle: "UTF-8 で保存")
+            a.addButton(withTitle: "キャンセル")
+            guard a.runModal() == .alertFirstButtonReturn else { return false }
+            saveEncoding = .utf8
+            data = saveEncoding.encode(string: finalStr)
+        }
+        guard let outData = data else {
+            showSaveErrorAlert(title: "保存できませんでした", detail: "文字コードの変換に失敗しました。")
+            return false
+        }
+
         if PreferencesManager.shared.prefs.createBackupOnSave, FileManager.default.fileExists(atPath: url.path) {
             let bak = url.appendingPathExtension("bak")
-            try? FileManager.default.removeItem(at: bak)
-            try? FileManager.default.copyItem(at: url, to: bak)
+            do {
+                if FileManager.default.fileExists(atPath: bak.path) {
+                    try FileManager.default.removeItem(at: bak)
+                }
+                try FileManager.default.copyItem(at: url, to: bak)
+            } catch {
+                showSaveErrorAlert(
+                    title: "バックアップ (.bak) を作成できなかったため、保存を中止しました",
+                    detail: error.localizedDescription
+                )
+                return false
+            }
         }
-        let lf = tab.text.replacingOccurrences(of: "\r\n", with: "\n")
-        let finalStr = (tab.lineEnding == .crlf) ? lf.replacingOccurrences(of: "\n", with: "\r\n") : lf
-        if let data = tab.encoding.encode(string: finalStr) {
-            try? data.write(to: url)
-            PreferencesManager.shared.pushRecentFile(url)
+
+        do {
+            try outData.write(to: url, options: .atomic)
+        } catch {
+            showSaveErrorAlert(title: "「\(url.lastPathComponent)」を保存できませんでした", detail: error.localizedDescription)
+            return false
+        }
+
+        PreferencesManager.shared.pushRecentFile(url)
+        tab.encoding = saveEncoding
+        if tab.text != finalStr {
             tab.text = finalStr
-            tab.markSaved()
-            gutterView.needsDisplay = true
-            splitGutterView.needsDisplay = true
-            tabBar.reload(tabs: tabs, activeIndex: activeTabIndex)
-            window?.title = "\(url.path) — Anzu Editor"
+            // 画面上のテキストも保存した内容 (改行コード変換後) にそろえる
+            if let idx = tabs.firstIndex(where: { $0.id == tab.id }), idx == activeTabIndex {
+                let sel = textView.selectedRange()
+                textView.string = finalStr
+                textView.invalidateLineCache()
+                splitTextView.invalidateLineCache()
+                let len = (finalStr as NSString).length
+                textView.setSelectedRange(NSRange(location: min(sel.location, len), length: 0))
+                refreshHighlightingAndPreview()
+            }
         }
+        tab.markSaved()
+        if let idx = tabs.firstIndex(where: { $0.id == tab.id }), idx == activeTabIndex {
+            encodingPopup.selectItem(withTitle: saveEncoding.rawValue)
+        }
+        gutterView.needsDisplay = true
+        splitGutterView.needsDisplay = true
+        tabBar.reload(tabs: tabs, activeIndex: activeTabIndex)
+        window?.title = "\(url.path) — Anzu Editor"
+        return true
     }
 
     // MARK: - Zoom Controls (50% - 300%)
