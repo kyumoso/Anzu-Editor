@@ -69,12 +69,29 @@ enum TextEncodingOption: String, CaseIterable, Codable {
             let body = Data(data.dropFirst(2))
             if body.count % 2 == 0, let str = String(data: body, encoding: .utf16BigEndian) { return (str, .utf16BE) }
         }
+        // v3.25.2: JIS (ISO-2022-JP) は 7bit なので UTF-8 としても読めてしまう。エスケープシーケンスがあれば先に JIS として判定する
+        if TextEncodingOption.hasISO2022JPEscape(data), !data.contains(0),
+           let str = String(data: data, encoding: .iso2022JP) {
+            return (str, .iso2022JP)
+        }
         if let str = String(data: data, encoding: .utf8) { return (str, .utf8) }
         let cp932 = TextEncodingOption.shiftJIS.nsEncoding
         if let str = String(data: data, encoding: cp932) { return (str, .shiftJIS) }
         if let str = String(data: data, encoding: .japaneseEUC) { return (str, .eucJP) }
         if let str = String(data: data, encoding: .iso2022JP) { return (str, .iso2022JP) }
         return nil
+    }
+
+    /// ESC $ @ / ESC $ B / ESC ( I (JIS の漢字・かなへの切り替え) を含むか
+    static func hasISO2022JPEscape(_ data: Data) -> Bool {
+        let bytes = [UInt8](data)
+        guard bytes.count >= 3 else { return false }
+        for i in 0..<(bytes.count - 2) where bytes[i] == 0x1B {
+            let b1 = bytes[i + 1], b2 = bytes[i + 2]
+            if b1 == 0x24 && (b2 == 0x40 || b2 == 0x42) { return true }   // ESC $ @ / ESC $ B
+            if b1 == 0x28 && b2 == 0x49 { return true }                   // ESC ( I
+        }
+        return false
     }
 
     static func decode(data: Data, forced: TextEncodingOption = .autoDetect) -> (String, TextEncodingOption) {

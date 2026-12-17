@@ -89,6 +89,19 @@ pub extern "C" fn anzu_grep_engine_version() -> *const c_char {
     VERSION.as_ptr() as *const c_char
 }
 
+/// 検索語が Rust エンジンで扱えるか (正規表現としてコンパイルできるか) を返す。
+/// 先読み・後方参照など Rust の regex が対応していない構文のときは false になり、
+/// Swift 側は NSRegularExpression を使うネイティブエンジンに切り替える。
+#[no_mangle]
+pub extern "C" fn anzu_grep_query_supported(
+    query: *const c_char,
+    match_mode: i32,
+    case_sensitive: bool,
+) -> bool {
+    let q = cstr_to_string(query);
+    CompiledMatcher::build(&q, match_mode, case_sensitive).is_ok()
+}
+
 fn cstr_to_string(ptr: *const c_char) -> String {
     if ptr.is_null() {
         return String::new();
@@ -322,6 +335,14 @@ fn decode_strict_for_grep(data: &[u8], forced_encoding: i32) -> Option<(String, 
         }
     }
 
+    // ISO-2022-JP (JIS): 7bit なので UTF-8 より先に判定する
+    if has_iso2022jp_escape(data) && memchr::memchr(0, data).is_none() {
+        let (cow, _, had_err) = ISO_2022_JP.decode(data);
+        if !had_err {
+            return Some((cow.into_owned(), "JIS (ISO-2022-JP)"));
+        }
+    }
+
     // Fast path: valid UTF-8 (covers 99% of modern code/logs/docs with zero conversion!)
     if let Ok(s) = std::str::from_utf8(data) {
         // Guard against late NUL bytes after 8KB probe
@@ -358,6 +379,28 @@ fn decode_strict_for_grep(data: &[u8], forced_encoding: i32) -> Option<(String, 
     None
 }
 
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// 単語検索のパターン。Swift 側の `(?<!\w)...(?!\w)` と同じ結果になるよう、
+/// 検索語の先頭・末尾が英数字 (単語文字) のときだけ `\b` を付ける。
+/// 例: `foo(` は末尾が記号なので後ろに `\b` を付けない (付けると一致しなくなる)。
+fn whole_word_pattern(query: &str) -> String {
+    let escaped = regex::escape(query);
+    let head = if query.chars().next().map(is_word_char).unwrap_or(false) { r"\b" } else { "" };
+    let tail = if query.chars().last().map(is_word_char).unwrap_or(false) { r"\b" } else { "" };
+    format!("{}{}{}", head, escaped, tail)
+}
+
+/// ISO-2022-JP の漢字/かなへ切り替えるエスケープシーケンス (ESC $ @ / ESC $ B / ESC ( I) を含むか。
+/// JIS は 7bit なので UTF-8 としても「正しく」読めてしまうため、UTF-8 判定より先に調べる必要がある。
+fn has_iso2022jp_escape(data: &[u8]) -> bool {
+    data.windows(3).any(|w| {
+        w[0] == 0x1B && ((w[1] == b'$' && (w[2] == b'@' || w[2] == b'B')) || (w[1] == b'(' && w[2] == b'I'))
+    })
+}
+
 enum CompiledMatcher {
     LiteralCaseSensitive(memmem::Finder<'static>, String),
     Regex(Regex),
@@ -375,13 +418,15 @@ impl CompiledMatcher {
         }
         let pattern = match match_mode {
             0 => regex::escape(query),
-            1 => format!(r"\b{}\b", regex::escape(query)),
+            1 => whole_word_pattern(query),
             2 => query.to_owned(),
             _ => regex::escape(query),
         };
+        // crlf(true): CRLF のファイルでも `$` が行末 (\r の手前) に一致するようにする
         let rx = RegexBuilder::new(&pattern)
             .case_insensitive(!case_sensitive)
             .multi_line(true)
+            .crlf(true)
             .build()
             .map_err(|e| e.to_string())?;
         Ok(CompiledMatcher::Regex(rx))
@@ -930,7 +975,11 @@ pub extern "C" fn anzu_grep_run_streaming(
         skip_notes.push(format!("バイナリ除外 {} 件", final_bin));
     }
     if final_large > 0 {
-        skip_notes.push(format!("20MB超スキップ {} 件", final_large));
+        skip_notes.push(format!(
+            "{}MB超スキップ {} 件",
+            max_file_size / 1_000_000,
+            final_large
+        ));
     }
     let skip_suffix = if skip_notes.is_empty() {
         String::new()
@@ -978,4 +1027,58 @@ pub extern "C" fn anzu_grep_run_streaming(
     );
 
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line_matches(m: &CompiledMatcher, line: &str) -> usize {
+        m.find_matches_in_line(line).len()
+    }
+
+    #[test]
+    fn regex_dollar_matches_on_crlf_file() {
+        let m = CompiledMatcher::build("foo$", 2, true).unwrap();
+        let text = "foo\r\nbar\r\n";
+        assert!(m.has_any_match_bytes(text), "whole-file prefilter must see foo$ in CRLF text");
+        assert_eq!(line_matches(&m, "foo"), 1);
+    }
+
+    #[test]
+    fn whole_word_with_trailing_symbol() {
+        let m = CompiledMatcher::build("foo(", 1, true).unwrap();
+        assert_eq!(line_matches(&m, "x foo( y"), 1);
+        assert_eq!(line_matches(&m, "xfoo( y"), 0);
+    }
+
+    #[test]
+    fn whole_word_plain() {
+        let m = CompiledMatcher::build("foo", 1, false).unwrap();
+        assert_eq!(line_matches(&m, "foo bar"), 1);
+        assert_eq!(line_matches(&m, "foobar"), 0);
+        assert_eq!(line_matches(&m, "a.FOO."), 1);
+    }
+
+    #[test]
+    fn detects_iso2022jp_before_utf8() {
+        let (bytes, _, _) = ISO_2022_JP.encode("日本語のテキスト");
+        let (text, label) = decode_strict_for_grep(&bytes, 0).unwrap();
+        assert_eq!(label, "JIS (ISO-2022-JP)");
+        assert_eq!(text, "日本語のテキスト");
+    }
+
+    #[test]
+    fn lookahead_is_reported_unsupported() {
+        let q = std::ffi::CString::new("foo(?=bar)").unwrap();
+        assert!(!anzu_grep_query_supported(q.as_ptr(), 2, true));
+        let ok = std::ffi::CString::new("foo.*bar").unwrap();
+        assert!(anzu_grep_query_supported(ok.as_ptr(), 2, true));
+    }
+
+    #[test]
+    fn plain_ascii_stays_utf8() {
+        let (_, label) = decode_strict_for_grep(b"hello\nworld\n", 0).unwrap();
+        assert_eq!(label, "UTF-8");
+    }
 }

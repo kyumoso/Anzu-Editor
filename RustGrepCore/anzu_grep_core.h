@@ -56,6 +56,9 @@ int32_t anzu_grep_run_streaming(
 
 const char *anzu_grep_engine_version(void);
 
+/* 検索語が Rust エンジンで扱える (正規表現としてコンパイルできる) とき true */
+bool anzu_grep_query_supported(const char *query, int32_t match_mode, bool case_sensitive);
+
 #ifdef __cplusplus
 }
 #endif

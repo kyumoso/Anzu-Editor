@@ -1936,7 +1936,9 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
         }
     }
 
-    private static let grepJumpRx1 = try? NSRegularExpression(pattern: "^(/[^\\(:]+)\\((\\d+),\\d+\\)")
+    // v3.25.2: パスに「(」や「:」を含むファイル (例: 資料 (1).txt) でもジャンプできるよう、
+    // 行末側の「(行,桁)  [」を手がかりにパスを切り出す
+    private static let grepJumpRx1 = try? NSRegularExpression(pattern: "^(/.+?)\\((\\d+),\\d+\\)(?:  \\[|$)")
     private static let grepJumpRx2 = try? NSRegularExpression(pattern: "^(/[^:]+):(\\d+):")
 
     private func handleGrepJumpIfApplicable(_ lineText: String) {
