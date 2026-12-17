@@ -6,6 +6,21 @@ enum URLDetector {
         options: [.caseInsensitive]
     )
 
+    /// v3.25.3: テキスト中のリンクを開く。file:// は「開く」と .app や .command が実行されてしまうため、
+    /// Finder で場所を表示するだけにする (以前は1クリックでローカルのアプリやスクリプトを起動できた)。
+    static func openSafely(_ url: URL) {
+        if url.isFileURL || url.scheme?.lowercased() == "file" {
+            let fileURL = URL(fileURLWithPath: url.path)
+            if FileManager.default.fileExists(atPath: fileURL.path) {
+                NSWorkspace.shared.activateFileViewerSelecting([fileURL])
+            } else {
+                NSSound.beep()
+            }
+            return
+        }
+        NSWorkspace.shared.open(url)
+    }
+
     static func makeOpeningURL(from raw: String) -> URL? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
@@ -517,7 +532,13 @@ enum PreviewRenderer {
     }
 
     private static func escapeHTML(_ s: String) -> String {
-        return s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
+        // v3.25.3: 「"」「'」もエスケープする。以前はリンクの URL に「"」を含めると属性を書き換えられ、
+        // プレビュー内でスクリプトを実行できた (例: [x](a" onmouseover="...))
+        return s.replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+            .replacingOccurrences(of: "'", with: "&#39;")
     }
 
     private static let htmlTagSplitRx = try? NSRegularExpression(pattern: "<[^>]+>")
@@ -581,9 +602,37 @@ enum PreviewRenderer {
             s = rx.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: "<strong>$1</strong>")
         }
         if let rx = inlineLinkRx {
-            s = rx.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: "<a href=\"$2\">$1</a>")
+            // v3.25.3: javascript: / data: / vbscript: などのリンクは無効化する (プレビューでのスクリプト実行を防ぐ)
+            let ns = s as NSString
+            var out = ""
+            var cursor = 0
+            for m in rx.matches(in: s, range: NSRange(location: 0, length: ns.length)) {
+                out += ns.substring(with: NSRange(location: cursor, length: m.range.location - cursor))
+                let label = ns.substring(with: m.range(at: 1))
+                let href = ns.substring(with: m.range(at: 2))
+                if isSafeLinkHref(href) {
+                    out += "<a href=\"\(href)\">\(label)</a>"
+                } else {
+                    out += label
+                }
+                cursor = NSMaxRange(m.range)
+            }
+            out += ns.substring(from: cursor)
+            s = out
         }
         return linkifyBareURLsOutsideTags(s)
+    }
+
+    /// スキームなし (相対パス・#アンカー) か、http / https / mailto / ftp のリンクだけを許可する
+    static func isSafeLinkHref(_ escapedHref: String) -> Bool {
+        let decoded = escapedHref.replacingOccurrences(of: "&amp;", with: "&")
+        let compact = decoded.unicodeScalars.filter { !CharacterSet.whitespacesAndNewlines.contains($0) && $0.value >= 0x20 }
+        let lower = String(String.UnicodeScalarView(compact)).lowercased()
+        guard let colon = lower.firstIndex(of: ":") else { return true }
+        let scheme = lower[..<colon]
+        // 「:」より前に / ? # があれば、スキームではなく相対パスの一部
+        if scheme.contains(where: { $0 == "/" || $0 == "?" || $0 == "#" }) { return true }
+        return ["http", "https", "mailto", "ftp"].contains(String(scheme))
     }
 
     static func markdownToHTML(_ md: String) -> String {

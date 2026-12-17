@@ -1280,7 +1280,7 @@ final class CSVTableWorkspaceView: FlippedView, NSTableViewDataSource, NSTableVi
         let dCol = tableCol - 1
         guard actualRow < allRows.count && dCol < allRows[actualRow].count,
               let url = URLDetector.firstURL(in: allRows[actualRow][dCol]) else { return false }
-        NSWorkspace.shared.open(url)
+        URLDetector.openSafely(url)
         return true
     }
 
@@ -1431,7 +1431,7 @@ private final class CSVPaddedCellView: NSTableCellView {
 
     @objc private func openLinkBtnClicked() {
         guard let u = detectedURL else { return }
-        NSWorkspace.shared.open(u)
+        URLDetector.openSafely(u)
     }
 
     override func layout() {
