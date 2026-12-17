@@ -1,0 +1,788 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Anzu Editor 操作ガイド (ヘルプ)</title>
+<style>
+:root {
+  --bg: #f5f6f8;
+  --surface: #ffffff;
+  --surface-alt: #f0f2f5;
+  --sidebar-bg: rgba(242, 244, 248, 0.92);
+  --border: rgba(20, 28, 40, 0.11);
+  --text: #1c2430;
+  --text-sub: #546072;
+  --accent: #d96b27;
+  --accent-soft: rgba(217, 107, 39, 0.12);
+  --teal: #146c78;
+  --teal-soft: rgba(20, 108, 120, 0.12);
+  --kbd-bg: #eef1f5;
+  --kbd-border: #cfd6e0;
+  --shadow: 0 10px 28px rgba(15, 23, 36, 0.10);
+  --mock-chrome: #e9ecf1;
+  --mock-chrome-2: #f3f5f8;
+  --mock-editor: #ffffff;
+  --mock-gutter: #f3f4f6;
+  --mock-text: #1f2937;
+  --mock-muted: #6b7280;
+}
+[data-theme="dark"] {
+  --bg: #121419;
+  --surface: #1a1d24;
+  --surface-alt: #222630;
+  --sidebar-bg: rgba(24, 27, 34, 0.94);
+  --border: rgba(255, 255, 255, 0.10);
+  --text: #e8ecf2;
+  --text-sub: #9aa5b5;
+  --accent: #ee7e49;
+  --accent-soft: rgba(238, 126, 73, 0.18);
+  --teal: #38a3b1;
+  --teal-soft: rgba(56, 163, 177, 0.18);
+  --kbd-bg: #262b36;
+  --kbd-border: #3a4152;
+  --shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+  --mock-chrome: #1e222b;
+  --mock-chrome-2: #252a35;
+  --mock-editor: #14171d;
+  --mock-gutter: #191d25;
+  --mock-text: #e5e9f0;
+  --mock-muted: #8b95a7;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.65;
+  display: flex;
+  min-height: 100vh;
+}
+/* Sidebar */
+.sidebar {
+  width: 256px;
+  flex-shrink: 0;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  overflow-y: auto;
+  background: var(--sidebar-bg);
+  border-right: 1px solid var(--border);
+  padding: 20px 14px 28px;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 8px 14px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 14px;
+}
+.brand-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: #f6f7f8;
+  border: 1px solid rgba(0,0,0,0.08);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.brand-title { font-size: 14px; font-weight: 700; letter-spacing: 0.01em; }
+.brand-sub { font-size: 11px; color: var(--text-sub); }
+.search-box {
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12.5px;
+  margin-bottom: 12px;
+  outline: none;
+}
+.search-box:focus { border-color: var(--accent); }
+.nav-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--text-sub);
+  letter-spacing: 0.06em;
+  padding: 8px 10px 4px;
+  text-transform: uppercase;
+}
+.nav-link {
+  display: block;
+  padding: 7px 10px;
+  border-radius: 8px;
+  color: var(--text);
+  text-decoration: none;
+  font-size: 13px;
+  font-weight: 500;
+  margin-bottom: 2px;
+}
+.nav-link:hover { background: var(--accent-soft); color: var(--accent); }
+.nav-link.active { background: var(--accent); color: #fff; font-weight: 600; }
+.theme-btn {
+  margin-top: 16px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.theme-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+/* Main Content */
+.main {
+  flex: 1;
+  max-width: 980px;
+  padding: 28px 36px 64px;
+}
+.hero {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 22px 26px;
+  margin-bottom: 26px;
+  box-shadow: var(--shadow);
+}
+.hero h1 { margin: 0 0 6px; font-size: 23px; font-weight: 750; }
+.hero p { margin: 0; color: var(--text-sub); font-size: 14px; }
+.pill-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.tag {
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.tag.teal { background: var(--teal-soft); color: var(--teal); }
+
+section.guide-sec {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 22px 26px;
+  margin-bottom: 24px;
+  box-shadow: var(--shadow);
+}
+section.guide-sec h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sec-num {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+}
+.sec-lead { margin: 0 0 16px; font-size: 13.5px; color: var(--text-sub); }
+
+/* Mock Capture Frame */
+.capture-wrap {
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  overflow: hidden;
+  background: var(--mock-editor);
+  box-shadow: 0 8px 24px rgba(0,0,0,0.14);
+  margin: 14px 0 16px;
+  font-size: 11.5px;
+  color: var(--mock-text);
+}
+.mac-bar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px;
+  background: var(--mock-chrome);
+  border-bottom: 1px solid var(--border);
+}
+.dots { display: flex; gap: 6px; margin-right: 8px; }
+.dot { width: 10px; height: 10px; border-radius: 50%; }
+.dot.r { background: #ff5f57; }
+.dot.y { background: #febc2e; }
+.dot.g { background: #28c840; }
+.mock-tab {
+  padding: 3px 10px;
+  border-radius: 6px;
+  font-size: 11px;
+  background: transparent;
+  color: var(--mock-muted);
+}
+.mock-tab.active {
+  background: var(--mock-editor);
+  color: var(--mock-text);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0,0,0,0.08);
+}
+.mock-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  background: var(--mock-chrome-2);
+  border-bottom: 1px solid var(--border);
+}
+.tbtn {
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 10.5px;
+  color: var(--mock-text);
+}
+.tbtn.on { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+.mock-ruler {
+  padding: 2px 10px 2px 46px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 9.5px;
+  color: var(--mock-muted);
+  background: var(--mock-gutter);
+  border-bottom: 1px solid var(--border);
+  letter-spacing: 0.25em;
+}
+.mock-body {
+  display: flex;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+.mock-gutter {
+  width: 40px;
+  padding: 8px 6px;
+  text-align: right;
+  background: var(--mock-gutter);
+  color: var(--mock-muted);
+  border-right: 1px solid var(--border);
+  user-select: none;
+}
+.mock-code {
+  flex: 1;
+  padding: 8px 12px;
+  white-space: pre;
+  overflow-x: auto;
+}
+.kw { color: #d96b27; font-weight: 600; }
+.str { color: #146c78; }
+[data-theme="dark"] .str { color: #56c2cf; }
+.cm { color: var(--mock-muted); }
+.hl { background: rgba(238, 126, 73, 0.26); border-radius: 3px; padding: 0 2px; }
+.url-link { color: #2563eb; text-decoration: underline; }
+[data-theme="dark"] .url-link { color: #60a5fa; }
+.mock-fnbar {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 3px;
+  padding: 4px 8px;
+  background: var(--mock-chrome-2);
+  border-top: 1px solid var(--border);
+  font-size: 10px;
+}
+.fnkey {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 2px 5px;
+  text-align: center;
+  color: var(--mock-muted);
+}
+.mock-status {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 4px 12px;
+  background: var(--mock-chrome);
+  border-top: 1px solid var(--border);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  color: var(--mock-muted);
+}
+
+/* Callout Badge */
+.pin {
+  display: inline-grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  font-family: -apple-system, sans-serif;
+  font-size: 10px;
+  font-weight: 800;
+  margin: 0 3px;
+  vertical-align: middle;
+}
+.pin.teal { background: var(--teal); }
+
+/* Legend Grid */
+.legend {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+.legend-item {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 12.5px;
+}
+.legend-item strong { display: block; margin-bottom: 3px; font-size: 13px; }
+
+/* Dev Utility Glass Mock */
+.glass-mock {
+  display: flex;
+  min-height: 210px;
+  background: linear-gradient(135deg, rgba(217,107,39,0.12), rgba(20,108,120,0.14));
+}
+.glass-side {
+  width: 190px;
+  padding: 12px 10px;
+  background: rgba(255,255,255,0.45);
+  border-right: 1px solid var(--border);
+}
+[data-theme="dark"] .glass-side { background: rgba(24,28,36,0.72); }
+.glass-nav {
+  padding: 5px 9px;
+  border-radius: 7px;
+  font-size: 11px;
+  margin-bottom: 4px;
+  color: var(--mock-text);
+}
+.glass-nav.active { background: #d96b27; color: #fff; font-weight: 600; }
+.glass-main { flex: 1; background: var(--mock-editor); display: flex; flex-direction: column; }
+.glass-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 14px;
+  background: var(--mock-chrome-2);
+  border-bottom: 1px solid var(--border);
+  font-weight: 700;
+  font-size: 12.5px;
+}
+.status-ok {
+  background: #147a6b;
+  color: #fff;
+  padding: 2px 11px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.glass-pillbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 10px 12px 8px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--mock-chrome-2);
+}
+.glass-panes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  padding: 0 12px 12px;
+  flex: 1;
+}
+.pane-box {
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 8px 10px;
+  background: var(--mock-gutter);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  white-space: pre-wrap;
+}
+
+/* CSV Table Mock */
+.csv-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+}
+.csv-table th, .csv-table td {
+  border: 1px solid var(--border);
+  padding: 5px 9px;
+  text-align: left;
+}
+.csv-table th { background: var(--mock-chrome-2); font-weight: 700; }
+.c1 { color: var(--accent); font-weight: 600; }
+.c2 { color: var(--teal); }
+
+/* Shortcuts Table */
+table.kbd-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  margin-top: 8px;
+}
+table.kbd-table th, table.kbd-table td {
+  border-bottom: 1px solid var(--border);
+  padding: 8px 10px;
+  text-align: left;
+}
+table.kbd-table th {
+  font-size: 12px;
+  color: var(--text-sub);
+  background: var(--surface-alt);
+}
+kbd {
+  display: inline-block;
+  padding: 2px 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  background: var(--kbd-bg);
+  border: 1px solid var(--kbd-border);
+  border-radius: 5px;
+  box-shadow: 0 1px 0 var(--kbd-border);
+}
+.tip-box {
+  margin-top: 12px;
+  padding: 10px 14px;
+  border-left: 3px solid var(--teal);
+  background: var(--teal-soft);
+  border-radius: 0 8px 8px 0;
+  font-size: 12.5px;
+}
+.hidden-sec { display: none !important; }
+@media (max-width: 820px) {
+  body { flex-direction: column; }
+  .sidebar { width: 100%; height: auto; position: static; }
+  .main { padding: 18px; }
+  .glass-mock { flex-direction: column; }
+  .glass-side { width: 100%; border-right: none; border-bottom: 1px solid var(--border); }
+  .glass-panes { grid-template-columns: 1fr; }
+}
+</style>
+</head>
+<body>
+
+<aside class="sidebar">
+  <div class="brand">
+    <div class="brand-icon" aria-hidden="true">
+      <svg width="24" height="24" viewBox="0 0 24 24">
+        <circle cx="12" cy="7.2" r="3.4" fill="#d96b27"/>
+        <circle cx="16.6" cy="10.5" r="3.4" fill="#ee7e49"/>
+        <circle cx="14.8" cy="15.8" r="3.4" fill="#d96b27"/>
+        <circle cx="9.2" cy="15.8" r="3.4" fill="#ee7e49"/>
+        <circle cx="7.4" cy="10.5" r="3.4" fill="#d96b27"/>
+        <circle cx="12" cy="12" r="2.6" fill="#26323f"/>
+      </svg>
+    </div>
+    <div>
+      <div class="brand-title">Anzu Editor</div>
+      <div class="brand-sub">操作ガイド v3.25</div>
+    </div>
+  </div>
+
+  <input id="helpSearch" class="search-box" type="search" placeholder="キーワードで絞り込み (例: Grep, CSV, JSON)" aria-label="ヘルプ検索">
+
+  <div class="nav-label">目次</div>
+  <a class="nav-link active" href="#overview">1. メイン画面の見方</a>
+  <a class="nav-link" href="#devutil">2. 開発ユーティリティ &amp; 常駐</a>
+  <a class="nav-link" href="#search">3. 検索・置換・Grep</a>
+  <a class="nav-link" href="#csvsplit">4. CSV表・2分割・Tail追従</a>
+  <a class="nav-link" href="#prefs">5. 文字コード・共通設定</a>
+  <a class="nav-link" href="#shortcuts">6. ショートカット早見表</a>
+
+  <button id="themeToggle" class="theme-btn" type="button">ダーク / ライト表示を切替</button>
+</aside>
+
+<main class="main">
+  <div class="hero">
+    <h1>Anzu Editor 操作ガイド</h1>
+    <p>サクラエディタ由来の軽快なテキスト編集機能と、完全オフラインで動作する開発ユーティリティをまとめた説明書です。</p>
+    <div class="pill-row">
+      <span class="tag">完全オフライン開発ツール</span>
+      <span class="tag">メニューバー常駐</span>
+      <span class="tag teal">UTF-8 / SJIS / EUC-JP / UTF-16</span>
+      <span class="tag teal">Grep バイナリ自動除外</span>
+    </div>
+  </div>
+
+  <!-- 1. Main Window -->
+  <section id="overview" class="guide-sec" data-keywords="メイン画面 タブバー ツールバー ルーラー 行番号 ブックマーク ステータスバー 文字コード 改行コード URL 自動リンク">
+    <h2><span class="sec-num">1</span> メイン画面の見方</h2>
+    <p class="sec-lead">タブ・ツールバー・ルーラー・行番号・ファンクションキーバー・ステータスバーの各部構成と基本操作です。</p>
+
+    <div class="capture-wrap">
+      <div class="mac-bar">
+        <div class="dots"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span></div>
+        <span class="mock-tab active">server.log</span>
+        <span class="mock-tab">config.json</span>
+        <span class="mock-tab">users.csv</span>
+        <span class="mock-tab">+</span>
+        <span class="pin">1</span>
+      </div>
+      <div class="mock-toolbar">
+        <span class="tbtn">新規</span>
+        <span class="tbtn">開く</span>
+        <span class="tbtn">保存</span>
+        <span class="tbtn">検索</span>
+        <span class="tbtn">置換</span>
+        <span class="tbtn">Grep</span>
+        <span class="tbtn">見出し</span>
+        <span class="tbtn">矩形</span>
+        <span class="tbtn on">2分割</span>
+        <span class="tbtn">CSV表</span>
+        <span class="tbtn">プレビュー</span>
+        <span class="tbtn on">開発</span>
+        <span class="pin">2</span>
+      </div>
+      <div class="mock-ruler">10        20        30        40        50        60 <span class="pin">3</span></div>
+      <div class="mock-body">
+        <div class="mock-gutter">1<br>2<br><span style="color:var(--accent);font-weight:700;">*3</span><br>4</div>
+        <div class="mock-code"><span class="cm"># Anzu Editor サンプルログ</span>
+<span class="kw">2026-12-02 14:20:01</span> INFO  Server started at <span class="url-link">https://localhost:8080/api</span>  <span class="pin">4</span>
+<span class="kw">2026-12-02 14:20:05</span> <span class="hl">ERROR</span> Timeout while connecting to primary node
+<span class="kw">2026-12-02 14:20:08</span> INFO  Recovered in 120ms</div>
+      </div>
+      <div class="mock-fnbar">
+        <span class="fnkey">F1 見出し</span><span class="fnkey">F2 次マーク</span><span class="fnkey">F3 下検索</span><span class="fnkey">F4 プレビュー</span><span class="fnkey">F8 半角化</span><span class="fnkey">F11 Grep <span class="pin">6</span></span>
+      </div>
+      <div class="mock-status">
+        <span>3行 21桁 (選択:5) | U+0045 (0x45)</span>
+        <span>タイプ:共通 | マーク:1行 | 挿入 | 100% | UTF-8 | LF <span class="pin">5</span></span>
+      </div>
+    </div>
+
+    <div class="legend">
+      <div class="legend-item"><strong><span class="pin">1</span> タブバー &amp; ウィンドウ統合</strong>ドラッグでタブ順を変更、ウィンドウ外へドラッグで分離できます。上部バーのダブルクリックでウィンドウを最大化します。</div>
+      <div class="legend-item"><strong><span class="pin">2</span> アイコンツールバー &amp; ホバーバッジ</strong>カーソルを乗せると機能名とショートカットが即座に表示されます。右端の「開発」から開発ユーティリティを開けます。</div>
+      <div class="legend-item"><strong><span class="pin">3</span> ルーラー &amp; 行番号ガター</strong>行番号をクリックするとその行をブックマーク（<kbd>⌘M</kbd>）できます。マーク行だけの抽出や一括削除も可能です。</div>
+      <div class="legend-item"><strong><span class="pin">4</span> 本文 &amp; URL 自動リンク</strong>矩形選択（<kbd>Option</kbd>+ドラッグまたは<kbd>⌘B</kbd>）、複数行インデント、URLクリック起動に対応しています。</div>
+      <div class="legend-item"><strong><span class="pin">5</span> ステータスバー &amp; 文字コード</strong>カーソル位置の文字コード（UTF-8 / Unicode）を常時表示。右側のメニューから文字コードの開き直し・改行コード変換・拡大縮小ができます。</div>
+      <div class="legend-item"><strong><span class="pin">6</span> F1–F12 ファンクションキーバー</strong>見出し解析（<kbd>F1</kbd>）、ブックマーク移動（<kbd>F2</kbd>）、次検索（<kbd>F3</kbd>）、Grep（<kbd>F11</kbd>）などをワンクリック実行できます。</div>
+    </div>
+  </section>
+
+  <!-- 2. Developer Utility & Menu Bar -->
+  <section id="devutil" class="guide-sec" data-keywords="開発ユーティリティ JSON YAML XML 整形 検証 正規表現 日時 タイムスタンプ Unix JST JWT Base64 URLエンコード ハッシュ SHA256 HEX メニューバー 常駐">
+    <h2><span class="sec-num">2</span> 開発ユーティリティ (<kbd>⌥⌘U</kbd>) とメニューバー常駐</h2>
+    <p class="sec-lead">外部ネットワーク通信ゼロで動作する常駐型の開発ツールです。エディタの選択テキストをそのまま取り込み、変換結果を新規タブへ戻せます。</p>
+
+    <div class="capture-wrap">
+      <div class="glass-mock">
+        <div class="glass-side">
+          <div class="dots" style="margin-bottom:14px;"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span></div>
+          <div style="font-size:10.5px;color:var(--mock-muted);font-weight:700;margin:0 0 8px 4px;">Anzu 開発ユーティリティ <span class="pin">1</span></div>
+          <div class="glass-nav active">JSON / YAML / XML</div>
+          <div class="glass-nav">正規表現テスター</div>
+          <div class="glass-nav">日時・タイムスタンプ</div>
+          <div class="glass-nav">エンコード・JWT・HEX</div>
+        </div>
+        <div class="glass-main">
+          <div class="glass-hdr">
+            <span>JSON / YAML / XML</span>
+            <span><span class="status-ok">Valid JSON</span> <span class="pin teal">2</span></span>
+          </div>
+          <div class="glass-pillbar">
+            <span class="tbtn">JSON</span>
+            <span class="tbtn on">整形</span>
+            <span class="tbtn">圧縮</span>
+            <span class="tbtn">YAMLへ</span>
+            <span class="tbtn">JSONへ</span>
+            <span class="tbtn">選択を取込</span>
+            <span class="tbtn">貼付</span>
+            <span class="tbtn">コピー</span>
+            <span class="tbtn">新規タブへ</span>
+            <span class="pin">3</span>
+          </div>
+          <div class="glass-panes">
+            <div class="pane-box">{"name":"Anzu Editor","version":"3.25"}</div>
+            <div class="pane-box">{
+  "name" : "Anzu Editor",
+  "version" : "3.25"
+}</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="legend">
+      <div class="legend-item"><strong><span class="pin">1</span> 4つの統合ツール</strong>JSON/YAML/XML 整形・相互変換、正規表現テスター（<code>i/m/s</code>・グループ一覧・置換プレビュー）、日時・Unixタイムスタンプ変換、URL/Base64/HTML/Unicode/JWT/SHA-256/HEX ダンプを切り替えられます。</div>
+      <div class="legend-item"><strong><span class="pin teal">2</span> リアルタイム構文ステータス</strong>構文エラーや一致件数を右上のピルバッジで即座に判別できます。</div>
+      <div class="legend-item"><strong><span class="pin">3</span> エディタ &amp; クリップボード連携</strong>「選択を取込」でアクティブタブの選択範囲を読み込み、「新規タブへ」で整形結果をエディタへ戻せます。</div>
+    </div>
+
+    <div class="tip-box">
+      <strong>メニューバー常駐モード:</strong> macOS のメニューバー右上に表示されるモノクロのあんず花アイコンから、エディタウィンドウを閉じた状態でも「開発ユーティリティを開く」や「クリップボードを JSON 整形して開く」を即座に実行できます（共通設定で ON / OFF 切替可能）。
+    </div>
+  </section>
+
+  <!-- 3. Search & Grep -->
+  <section id="search" class="guide-sec" data-keywords="検索 置換 Grep バイナリ除外 フォルダ検索 一括置換 ジャンプ 非フローティング">
+    <h2><span class="sec-num">3</span> 検索・置換・Grep（バイナリ自動除外）</h2>
+    <p class="sec-lead">検索ウィンドウは通常のウィンドウ階層で動作するため、他のアプリの前面に居座りません。Grep 実行中もフォーカスを奪わずライブで結果を流し込みます。</p>
+
+    <div class="capture-wrap">
+      <div class="mac-bar">
+        <div class="dots"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span></div>
+        <span class="mock-tab">検索</span>
+        <span class="mock-tab">置換</span>
+        <span class="mock-tab active">Grep / 一括置換</span>
+      </div>
+      <div style="padding:12px 14px;background:var(--mock-editor);display:grid;gap:8px;">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <span style="min-width:68px;color:var(--mock-muted);">検索語:</span>
+          <span class="tbtn" style="flex:1;text-align:left;padding:4px 8px;">NSGlassEffectView</span>
+          <span class="tbtn on">Grep 実行</span>
+        </div>
+        <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:11px;color:var(--mock-muted);">
+          <span>[x] サブフォルダも検索</span>
+          <span style="color:var(--accent);font-weight:600;">[x] バイナリファイルを自動除外 <span class="pin">1</span></span>
+          <span>[ ] 正規表現</span>
+        </div>
+        <div style="padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:var(--mock-chrome-2);font-size:11px;">
+          走査完了: 42ファイル検索 / 4ファイルで 11件一致 (0.08秒) — バイナリ 9件を安全にスキップ <span class="pin teal">2</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="legend">
+      <div class="legend-item"><strong><span class="pin">1</span> 4段階バイナリ自動除外</strong>拡張子・サイズ上限・先頭8KBプローブ・厳格デコードの4段階で画像や実行ファイルを自動スキップし、Grep一括置換時の破損を防止します。</div>
+      <div class="legend-item"><strong><span class="pin teal">2</span> 結果タブからの即ジャンプ</strong>Grep 結果タブの該当行をダブルクリック（または <kbd>F12</kbd>）すると、対象ファイルのその行へ直接ジャンプします。</div>
+    </div>
+  </section>
+
+  <!-- 4. CSV, Split, Tail, Preview -->
+  <section id="csvsplit" class="guide-sec" data-keywords="CSV TSV テーブル ビューアー レインボー 上下2分割 スプリット ログ追従 tail プレビュー Markdown HTML">
+    <h2><span class="sec-num">4</span> CSV / TSV ビューアー・上下2分割・ログ追従 (tail -f)</h2>
+    <p class="sec-lead">CSV や TSV は表計算ライクなテーブル表示へワンキーで切り替えられ、巨大ログの監視には上下2分割＋<code>tail -f</code> が便利です。</p>
+
+    <div class="capture-wrap">
+      <div class="mock-toolbar">
+        <span class="tbtn on">CSV表 (⌃⌘G)</span>
+        <span class="tbtn">区切り: 自動(,)</span>
+        <span class="tbtn">レインボー列</span>
+        <span class="tbtn" style="flex:1;text-align:left;color:var(--mock-muted);">フィルタ検索 (⌘F)...</span>
+        <span class="tbtn">テキスト編集へ戻る</span>
+      </div>
+      <table class="csv-table">
+        <thead>
+          <tr><th>#</th><th>id</th><th>service</th><th>status</th><th>latency_ms</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>1</td><td class="c1">1001</td><td class="c2">auth-api</td><td>200 OK</td><td>18</td></tr>
+          <tr><td>2</td><td class="c1">1002</td><td class="c2">billing-worker</td><td>504 TIMEOUT</td><td>3002</td></tr>
+          <tr><td>3</td><td class="c1">1003</td><td class="c2">search-index</td><td>200 OK</td><td>42</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="legend">
+      <div class="legend-item"><strong>CSV / TSV テーブル編集 (<kbd>⌃⌘G</kbd>)</strong>セルの直接編集、フィルタ検索、列ごとの色分け（レインボーCSV）、元テキスト行へのジャンプに対応しています。</div>
+      <div class="legend-item"><strong>上下2分割 (<kbd>⌘\</kbd>) + ログ追従 (<kbd>⌃⌘T</kbd>)</strong>同じファイルを上下2ペインで表示できます。<code>tail -f</code> 有効時は上ペインのスクロール位置を保ったまま、下ペインで最新ログを自動追従します。</div>
+      <div class="legend-item"><strong>Markdown / HTML プレビュー (<kbd>F4</kbd>)</strong>エディタのスクロールに連動し、PC幅 / モバイル幅を切り替えながらリアルタイム確認できます。</div>
+    </div>
+  </section>
+
+  <!-- 5. Preferences & Encodings -->
+  <section id="prefs" class="guide-sec" data-keywords="設定 共通設定 ダークモード テーマ フォント 文字コード UTF-8 SJIS EUC-JP JIS UTF-16 タイプ別 改行コード">
+    <h2><span class="sec-num">5</span> 文字コード・共通設定・タイプ別設定 (<kbd>⌘,</kbd>)</h2>
+    <p class="sec-lead">共通設定ダイアログから、標準文字コード・改行コード、カラーテーマ、フォント、メニューバー常駐、拡張子ごとのタイプ別設定を管理できます。</p>
+    <div class="legend">
+      <div class="legend-item"><strong>日本語文字コード完全対応</strong>UTF-8（BOM有無）、SJIS (CP932)、EUC-JP、JIS、UTF-16LE/BE を自動判定します。文字化け時は「ファイル → 文字コードを指定して開き直す」で即座に復元できます。</div>
+      <div class="legend-item"><strong>カラーテーマ・フォント設定</strong>共通設定の「カラー・記号指定」タブから配色プリセットやフォント・サイズをまとめて変更できます。ダーク / ライトは <kbd>⇧⌘D</kbd> で即切替できます。</div>
+      <div class="legend-item"><strong>タイプ別設定 &amp; メニューバー常駐</strong>拡張子ごとの折り返し・CSV列色分け・自動プレビューや、ウィンドウを閉じてもメニューバーに常駐する動作の ON / OFF を設定できます。</div>
+    </div>
+  </section>
+
+  <!-- 6. Shortcuts -->
+  <section id="shortcuts" class="guide-sec" data-keywords="ショートカット キーバインド F1 F2 F3 F4 F6 F7 F8 F9 F10 F11 F12">
+    <h2><span class="sec-num">6</span> ショートカットキー早見表</h2>
+    <p class="sec-lead">よく使う操作のキーボードショートカット一覧です。</p>
+    <table class="kbd-table">
+      <thead>
+        <tr><th style="width:220px;">キー</th><th>機能</th><th>カテゴリ</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><kbd>⌥</kbd> + <kbd>⌘</kbd> + <kbd>U</kbd></td><td>開発ユーティリティを開く（選択範囲を自動取込）</td><td>開発ツール</td></tr>
+        <tr><td><kbd>⌘</kbd> + <kbd>F</kbd> / <kbd>⌘</kbd> + <kbd>R</kbd></td><td>検索 / 置換ダイアログを開く</td><td>検索</td></tr>
+        <tr><td><kbd>⌘</kbd> + <kbd>G</kbd> / <kbd>F11</kbd></td><td>Grep 検索・一括置換を開く</td><td>検索</td></tr>
+        <tr><td><kbd>⇧</kbd> + <kbd>⌘</kbd> + <kbd>G</kbd></td><td>選択語を現在フォルダで即座に Grep 検索</td><td>検索</td></tr>
+        <tr><td><kbd>F3</kbd> / <kbd>⇧</kbd> + <kbd>F3</kbd></td><td>次を検索 / 前を検索</td><td>検索</td></tr>
+        <tr><td><kbd>⌘</kbd> + <kbd>M</kbd> / <kbd>F2</kbd></td><td>現在行ブックマーク切替 / 次のブックマークへ移動</td><td>ブックマーク</td></tr>
+        <tr><td><kbd>⌘</kbd> + <kbd>J</kbd></td><td>指定行へジャンプ</td><td>移動</td></tr>
+        <tr><td><kbd>F1</kbd> / <kbd>⌘</kbd> + <kbd>L</kbd></td><td>アウトライン解析を開く</td><td>移動</td></tr>
+        <tr><td><kbd>⌃</kbd> + <kbd>⌘</kbd> + <kbd>G</kbd></td><td>CSV / TSV テーブルビューアー切替</td><td>表示</td></tr>
+        <tr><td><kbd>⌘</kbd> + <kbd>\</kbd></td><td>同一ファイルの上下2分割表示切替</td><td>表示</td></tr>
+        <tr><td><kbd>⌃</kbd> + <kbd>⌘</kbd> + <kbd>T</kbd></td><td>ログ追従 (tail -f) モード切替</td><td>表示</td></tr>
+        <tr><td><kbd>F4</kbd> / <kbd>⌘</kbd> + <kbd>P</kbd></td><td>Markdown / HTML リアルタイムプレビュー切替</td><td>表示</td></tr>
+        <tr><td><kbd>⇧</kbd> + <kbd>⌘</kbd> + <kbd>D</kbd></td><td>ダークモード / ライトモード切替</td><td>表示</td></tr>
+        <tr><td><kbd>⌘</kbd> + <kbd>B</kbd></td><td>矩形選択モード切替（Option+ドラッグでも可）</td><td>編集</td></tr>
+        <tr><td><kbd>⇧</kbd> + <kbd>⌘</kbd> + <kbd>L</kbd> / <kbd>⇧</kbd> + <kbd>⌘</kbd> + <kbd>K</kbd></td><td>現在行を複製 / 1行丸ごと削除</td><td>編集</td></tr>
+        <tr><td><kbd>⌃</kbd> + <kbd>⌘</kbd> + <kbd>↑</kbd> / <kbd>↓</kbd></td><td>現在行・選択行を上/下へ移動</td><td>編集</td></tr>
+        <tr><td><kbd>⇧</kbd> + <kbd>⌘</kbd> + <kbd>J</kbd></td><td>エディタ内で JSON を即時整形 (Pretty Print)</td><td>変換</td></tr>
+        <tr><td><kbd>F8</kbd> / <kbd>⇧</kbd> + <kbd>F8</kbd></td><td>全角 → 半角 / 半角 → 全角</td><td>変換</td></tr>
+        <tr><td><kbd>F9</kbd> / <kbd>F10</kbd></td><td>選択行ソート / 重複行を削除・マージ</td><td>変換</td></tr>
+        <tr><td><kbd>⌘</kbd> + <kbd>,</kbd></td><td>共通設定・タイプ別設定を開く</td><td>設定</td></tr>
+      </tbody>
+    </table>
+  </section>
+</main>
+
+<script>
+(function() {
+  const root = document.documentElement;
+  const saved = localStorage.getItem('anzu-help-theme');
+  if (saved) {
+    root.setAttribute('data-theme', saved);
+  } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+    root.setAttribute('data-theme', 'dark');
+  }
+  document.getElementById('themeToggle').addEventListener('click', () => {
+    const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    root.setAttribute('data-theme', next);
+    localStorage.setItem('anzu-help-theme', next);
+  });
+
+  const links = Array.from(document.querySelectorAll('.nav-link'));
+  const secs = Array.from(document.querySelectorAll('section.guide-sec'));
+
+  document.getElementById('helpSearch').addEventListener('input', (e) => {
+    const q = e.target.value.trim().toLowerCase();
+    secs.forEach(sec => {
+      const text = (sec.dataset.keywords + ' ' + sec.textContent).toLowerCase();
+      sec.classList.toggle('hidden-sec', q.length > 0 && !text.includes(q));
+    });
+  });
+
+  window.addEventListener('scroll', () => {
+    let cur = secs[0]?.id;
+    for (const s of secs) {
+      if (!s.classList.contains('hidden-sec') && s.getBoundingClientRect().top <= 120) {
+        cur = s.id;
+      }
+    }
+    links.forEach(a => a.classList.toggle('active', a.getAttribute('href') === '#' + cur));
+  }, { passive: true });
+})();
+</script>
+</body>
+</html>

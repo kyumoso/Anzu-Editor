@@ -1,0 +1,18 @@
+# macOS
+.DS_Store
+._*
+
+# Built app bundles & generated icons
+*.app/
+*.icns
+*.iconset/
+
+# Rust build artifacts
+RustGrepCore/target/
+RustGrepCore/libanzu_grep_core.a
+
+# Editor / IDE backups
+*.bak
+*~
+.vscode/
+.idea/
