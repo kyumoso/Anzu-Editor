@@ -333,7 +333,7 @@ enum SearchEngine {
     static func makeGrepHeader(config: SearchConfiguration, doReplace: Bool) -> String {
         let folderURL = URL(fileURLWithPath: (config.grepFolderPath as NSString).expandingTildeInPath)
         let binPolicy = doReplace ? "自動除外 (一括置換時は常時保護)" : (config.grepSkipBinary ? "自動除外 (grep -I 相当)" : "一致ファイル名のみ通知")
-        let useRust = !doReplace && config.matchMode != .fuzzyWidth
+        let useRust = shouldUseRustEngine(config: config, doReplace: doReplace)
         let engineLabel = useRust ? "Rust 並列エンジン (rayon + memchr + regex)" : "Swift ネイティブエンジン"
         var report: [String] = []
         report.append("□■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■")
@@ -348,6 +348,16 @@ enum SearchEngine {
         report.append("  ※行をダブルクリック (または F12) で該当ファイルの指定行へジャンプ")
         report.append("■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■□\n\n")
         return report.joined(separator: "\n")
+    }
+
+    /// v3.25.2: Rust エンジンが扱えない正規表現 (先読み・後読み・後方参照など) は Swift エンジンで実行する。
+    /// 以前は Grep だけ「構文エラー」になり、エディタ内検索と結果が食い違っていた。
+    static func shouldUseRustEngine(config: SearchConfiguration, doReplace: Bool) -> Bool {
+        guard !doReplace, config.matchMode != .fuzzyWidth else { return false }
+        let q = effectiveQuery(for: config)
+        return q.withCString { cQuery in
+            anzu_grep_query_supported(cQuery, Int32(config.matchMode.rawValue), config.caseSensitive)
+        }
     }
 
     private static func rustEncodingCode(for enc: TextEncodingOption) -> Int32 {
@@ -452,7 +462,7 @@ enum SearchEngine {
         let folderURL = URL(fileURLWithPath: (config.grepFolderPath as NSString).expandingTildeInPath)
         let rootPath = folderURL.standardizedFileURL.path
 
-        if !doReplace && config.matchMode != .fuzzyWidth {
+        if shouldUseRustEngine(config: config, doReplace: doReplace) {
             runRustGrepStreaming(config: config, rootPath: rootPath, token: token, onBatchUpdate: onBatchUpdate)
             return
         }

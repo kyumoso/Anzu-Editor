@@ -4,7 +4,7 @@ set -e
 cd "$(dirname "$0")"
 
 echo "========================================================"
-echo "  Anzu Editor v3.25.1 ビルド開始 (Liquid Glass & 開発ユーティリティ搭載)"
+echo "  Anzu Editor v3.25.2 ビルド開始 (Liquid Glass & 開発ユーティリティ搭載)"
 echo "========================================================"
 
 BUNDLE_NAME="Anzu Editor"
@@ -119,9 +119,9 @@ cat > "$CONTENTS/Info.plist" << 'EOF'
     <key>CFBundleDisplayName</key>
     <string>Anzu Editor</string>
     <key>CFBundleVersion</key>
-    <string>3.25.1</string>
+    <string>3.25.2</string>
     <key>CFBundleShortVersionString</key>
-    <string>3.25.1</string>
+    <string>3.25.2</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleIconFile</key>
@@ -162,7 +162,7 @@ touch "$OUT_APP"
 "$LSREGISTER" -f "$OUT_APP" 2>/dev/null || true
 
 echo ""
-echo "ビルド完了: $OUT_APP (v3.25.1) を更新しました。"
+echo "ビルド完了: $OUT_APP (v3.25.2) を更新しました。"
 if [ -z "${NO_OPEN:-}" ]; then
     open "$OUT_APP" 2>/dev/null || true
 fi
