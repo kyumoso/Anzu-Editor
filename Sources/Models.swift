@@ -146,12 +146,25 @@ enum LineEndingOption: String, CaseIterable, Codable {
     case mixed = "混在(CRLF/LF)"
 
     static func detect(in text: String) -> LineEndingOption {
-        let hasCRLF = text.contains("\r\n")
-        let stripped = text.replacingOccurrences(of: "\r\n", with: "")
-        let hasLF = stripped.contains("\n")
-        if hasCRLF && hasLF { return .mixed }
+        return detectIfAny(in: text) ?? .lf
+    }
+
+    /// v3.25.3: UTF-8 のバイト列を1回だけ走査して改行コードを判定する (改行がなければ nil)。
+    /// 以前はキー入力のたびに文字列の置換と複数回の全文検索をしていて、大きなファイルで入力が重くなっていた。
+    static func detectIfAny(in text: String) -> LineEndingOption? {
+        var hasCRLF = false
+        var hasLF = false
+        var prevWasCR = false
+        for byte in text.utf8 {
+            if byte == 0x0A {
+                if prevWasCR { hasCRLF = true } else { hasLF = true }
+                if hasCRLF && hasLF { return .mixed }
+            }
+            prevWasCR = (byte == 0x0D)
+        }
         if hasCRLF { return .crlf }
-        return .lf
+        if hasLF { return .lf }
+        return nil
     }
 }
 

@@ -277,7 +277,12 @@ enum SearchEngine {
         guard !matches.isEmpty else { return nil }
         if forward {
             let startPos = NSMaxRange(currentSelection)
-            if let next = matches.first(where: { $0.location >= startPos }) { return next }
+            // v3.25.3: 長さ0の一致 (`^` など) がカーソル位置そのものにあるときは飛ばす。
+            // 以前は同じ位置の0長一致を何度も返し、「次を検索」が先に進まなかった。
+            let isStuckAtCaret: (NSRange) -> Bool = { m in
+                m.length == 0 && m.location == startPos && currentSelection.length == 0
+            }
+            if let next = matches.first(where: { $0.location >= startPos && !isStuckAtCaret($0) }) { return next }
             return config.wrapAround ? matches.first : nil
         } else {
             let limitPos = currentSelection.location
@@ -328,6 +333,13 @@ enum SearchEngine {
             }
         }
         return (mutable as String, matches.count)
+    }
+
+    /// UTF-16 のオフセットを、1 始まりの「文字 (Unicode スカラー) 単位」の桁番号に変換する
+    static func unicodeColumn(in line: String, utf16Offset: Int) -> Int {
+        let ns = line as NSString
+        let safe = max(0, min(utf16Offset, ns.length))
+        return ns.substring(to: safe).unicodeScalars.count + 1
     }
 
     static func makeGrepHeader(config: SearchConfiguration, doReplace: Bool) -> String {
@@ -736,7 +748,8 @@ enum SearchEngine {
                         if !matches.isEmpty {
                             fileHit = true
                             totalHits += matches.count
-                            let colPos = matches[0].location + 1
+                            // v3.25.3: 桁番号は Rust エンジンと同じく文字 (Unicode スカラー) 単位で数える
+                            let colPos = unicodeColumn(in: line, utf16Offset: matches[0].location)
                             let trimmedSnippet = line.trimmingCharacters(in: .whitespaces)
                             latestHitPreview = "\(rel)(\(lineIdx + 1)): \(String(trimmedSnippet.prefix(80)))"
                             switch config.grepOutputStyle {
@@ -746,7 +759,7 @@ enum SearchEngine {
                             case .matchedPartsOnly:
                                 let nsLine = line as NSString
                                 for m in matches {
-                                    pendingLines.append("\(fileURL.path)(\(lineIdx + 1),\(m.location + 1))  [\(detectedEnc.rawValue)]: \(nsLine.substring(with: m))")
+                                    pendingLines.append("\(fileURL.path)(\(lineIdx + 1),\(unicodeColumn(in: line, utf16Offset: m.location)))  [\(detectedEnc.rawValue)]: \(nsLine.substring(with: m))")
                                 }
                             case .fileNamesOnly:
                                 break

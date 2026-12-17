@@ -1158,8 +1158,8 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
         guard !tabs.isEmpty else { return }
         let wasDirty = activeTab.isDirty
         activeTab.text = textView.string
-        if activeTab.text.contains("\r\n") || activeTab.text.contains("\n") {
-            activeTab.lineEnding = LineEndingOption.detect(in: activeTab.text)
+        if let detected = LineEndingOption.detectIfAny(in: activeTab.text) {
+            activeTab.lineEnding = detected
             if activeTab.lineEnding != .mixed {
                 lineEndingPopup.selectItem(withTitle: activeTab.lineEnding.rawValue)
             }
@@ -1899,6 +1899,7 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
             selectTab(at: idx)
         } else if let data = try? Data(contentsOf: stdURL) {
             PreferencesManager.shared.pushRecentFile(stdURL)
+            let strictOK = TextEncodingOption.decodeStrictForGrep(data: data) != nil
             let (decoded, enc) = TextEncodingOption.decode(data: data)
             let le = LineEndingOption.detect(in: decoded)
             let tab = DocumentTab(title: stdURL.lastPathComponent, fileURL: stdURL, text: decoded, encoding: enc, lineEnding: le)
@@ -1916,8 +1917,31 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
                 tabs.append(tab)
                 selectTab(at: tabs.count - 1)
             }
+            if !strictOK { warnUndecodableFile(name: stdURL.lastPathComponent) }
+        } else {
+            // v3.25.3: 読み込めなかったとき (権限がない等) に何も起きないのではなく理由を表示する
+            NSSound.beep()
+            let a = NSAlert()
+            a.messageText = "「\(stdURL.lastPathComponent)」を開けませんでした"
+            a.informativeText = "ファイルが存在しないか、読み取り権限がありません。"
+            a.runModal()
+            return
         }
         if let ln = jumpLine, ln > 0 { jumpToLineNumber(ln) }
+    }
+
+    /// v3.25.3: 文字コードを判別できず、読めないバイトを「�」に置き換えて表示しているときの警告。
+    /// 気づかずに保存すると元のバイトが失われるため、開いた時点で知らせる。
+    private func warnUndecodableFile(name: String, encodingLabel: String? = nil) {
+        let a = NSAlert()
+        a.alertStyle = .warning
+        if let label = encodingLabel {
+            a.messageText = "「\(name)」は \(label) として正しく読めませんでした"
+        } else {
+            a.messageText = "「\(name)」の文字コードを判別できませんでした"
+        }
+        a.informativeText = "読めない部分は「�」で表示しています。このまま保存すると元のデータは失われます。メニューから文字コードを指定して開き直してください。"
+        a.runModal()
     }
 
     func jumpToLineNumber(_ targetLine: Int) {
@@ -2017,6 +2041,7 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
             return
         }
         let tab = tabs[index]
+        let strictOK = TextEncodingOption.decodeStrictForGrep(data: data, forced: forcedEncoding) != nil
         let (decoded, enc) = TextEncodingOption.decode(data: data, forced: forcedEncoding)
         tab.text = decoded
         tab.encoding = enc
@@ -2027,6 +2052,9 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
             selectTab(at: index)
         } else {
             tabBar.reload(tabs: tabs, activeIndex: activeTabIndex)
+        }
+        if !strictOK {
+            warnUndecodableFile(name: tab.title, encodingLabel: forcedEncoding == .autoDetect ? nil : forcedEncoding.rawValue)
         }
     }
 

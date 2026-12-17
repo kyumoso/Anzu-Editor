@@ -10,9 +10,24 @@ echo "  Anzu Editor & MacMerge 重複アプリ整理・一本化ツール"
 echo "========================================================"
 echo ""
 
-pkill -x "AnzuEditor" 2>/dev/null || true
-pkill -x "MacMerge" 2>/dev/null || true
-sleep 0.3
+# v3.25.3: 起動中のアプリを強制終了 (pkill) すると未保存の編集が消えるため、
+# 通常の「終了」を依頼し (保存確認ダイアログが出る)、終了しなければ中止する
+quit_app_gracefully() {
+    local proc="$1" app_name="$2"
+    if pgrep -x "$proc" >/dev/null 2>&1; then
+        echo "  -> 起動中の ${app_name} に終了を依頼しています (未保存の内容があれば保存を確認します)..."
+        osascript -e "tell application \"${app_name}\" to quit" >/dev/null 2>&1 || true
+        for _ in $(seq 1 60); do
+            pgrep -x "$proc" >/dev/null 2>&1 || return 0
+            sleep 0.5
+        done
+        echo "エラー: ${app_name} が終了しませんでした。保存してから終了し、もう一度実行してください。"
+        exit 1
+    fi
+}
+
+quit_app_gracefully "AnzuEditor" "Anzu Editor"
+quit_app_gracefully "MacMerge" "MacMerge"
 
 # 1. Anzu Editor.app (半角スペース入り) を /Applications へ確実に一本化
 ANZU_LOCAL="${BUILDER_DIR}/Anzu Editor.app"
@@ -51,7 +66,9 @@ if [ -d "$MERGE_LOCAL" ]; then
     codesign --force --deep --sign - "$MERGE_DEST" 2>/dev/null || true
     "$LSREGISTER" -u "$MERGE_LOCAL" 2>/dev/null || true
     rm -rf "$MERGE_LOCAL"
-elif [ ! -d "$MERGE_DEST" ]; then
+elif [ ! -d "$MERGE_DEST" ] && [ -f "${BUILDER_DIR}/build_macmerge.command" ]; then
+    # v3.25.3: build_macmerge.command はこのリポジトリにないため、存在するときだけ実行する
+    # (以前は存在しないスクリプトを実行して set -e で途中終了し、整理処理が行われなかった)
     echo "[ビルド] /Applications/MacMerge.app を最新ソースから生成中..."
     NO_OPEN=1 bash "${BUILDER_DIR}/build_macmerge.command"
 fi
@@ -109,4 +126,5 @@ echo "  整理完了: 重複アプリ ${CLEANED_COUNT} 個を整理しました"
 echo "  残っている正規版:"
 [ -d "/Applications/Anzu Editor.app" ] && echo "    - /Applications/Anzu Editor.app"
 [ -d "/Applications/MacMerge.app" ]    && echo "    - /Applications/MacMerge.app"
+exit 0
 echo "========================================================"
