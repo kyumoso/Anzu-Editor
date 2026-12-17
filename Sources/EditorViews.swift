@@ -2266,7 +2266,7 @@ final class AnzuTextView: NSTextView {
 
         if event.clickCount == 2 {
             if !PreferencesManager.shared.singleClickOpensURL, let hit = detectedURLAtViewPoint(pt) {
-                NSWorkspace.shared.open(hit.url)
+                URLDetector.openSafely(hit.url)
                 return
             }
             boxSelection = nil; boxAnchor = nil; boxCursor = nil
@@ -2284,7 +2284,7 @@ final class AnzuTextView: NSTextView {
         // Command + Click on a detected URL always opens immediately without disturbing selection
         if event.clickCount == 1 && flags.contains(.command) && !flags.contains(.option) && !flags.contains(.shift) {
             if let hit = detectedURLAtViewPoint(pt) {
-                NSWorkspace.shared.open(hit.url)
+                URLDetector.openSafely(hit.url)
                 return
             }
         }
@@ -2335,7 +2335,7 @@ final class AnzuTextView: NSTextView {
             let upScreenPt = NSEvent.mouseLocation
             let movedDist = hypot(upScreenPt.x - downScreenPt.x, upScreenPt.y - downScreenPt.y)
             if movedDist <= 3.5 && selectedRange().length == 0 {
-                NSWorkspace.shared.open(hit.url)
+                URLDetector.openSafely(hit.url)
             }
         }
     }
@@ -2929,7 +2929,7 @@ final class AnzuTextView: NSTextView {
 
     @objc private func openContextMenuURLAction() {
         guard let u = contextMenuDetectedURL else { return }
-        NSWorkspace.shared.open(u)
+        URLDetector.openSafely(u)
     }
 
     @objc private func copyContextMenuURLAction() {

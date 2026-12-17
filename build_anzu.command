@@ -4,7 +4,7 @@ set -e
 cd "$(dirname "$0")"
 
 echo "========================================================"
-echo "  Anzu Editor v3.25.2 ビルド開始 (Liquid Glass & 開発ユーティリティ搭載)"
+echo "  Anzu Editor v3.25.3 ビルド開始 (Liquid Glass & 開発ユーティリティ搭載)"
 echo "========================================================"
 
 BUNDLE_NAME="Anzu Editor"
@@ -25,8 +25,23 @@ CONTENTS="$OUT_APP/Contents"
 MACOS_DIR="$CONTENTS/MacOS"
 RES_DIR="$CONTENTS/Resources"
 
-pkill -x "$EXEC_NAME" 2>/dev/null || true
-sleep 0.3
+# v3.25.3: 起動中のアプリを強制終了 (pkill) すると未保存の編集が消えるため、
+# 通常の「終了」を依頼し (保存確認ダイアログが出る)、終了しなければ中止する
+quit_app_gracefully() {
+    local proc="$1" app_name="$2"
+    if pgrep -x "$proc" >/dev/null 2>&1; then
+        echo "  -> 起動中の ${app_name} に終了を依頼しています (未保存の内容があれば保存を確認します)..."
+        osascript -e "tell application \"${app_name}\" to quit" >/dev/null 2>&1 || true
+        for _ in $(seq 1 60); do
+            pgrep -x "$proc" >/dev/null 2>&1 || return 0
+            sleep 0.5
+        done
+        echo "エラー: ${app_name} が終了しませんでした。保存してから終了し、もう一度実行してください。"
+        exit 1
+    fi
+}
+
+quit_app_gracefully "$EXEC_NAME" "$BUNDLE_NAME"
 rm -rf "$OUT_APP"
 
 # 旧名 (AnzuEditor.app) やローカル重複を自動クリーンアップ
@@ -119,9 +134,9 @@ cat > "$CONTENTS/Info.plist" << 'EOF'
     <key>CFBundleDisplayName</key>
     <string>Anzu Editor</string>
     <key>CFBundleVersion</key>
-    <string>3.25.2</string>
+    <string>3.25.3</string>
     <key>CFBundleShortVersionString</key>
-    <string>3.25.2</string>
+    <string>3.25.3</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleIconFile</key>
@@ -162,7 +177,7 @@ touch "$OUT_APP"
 "$LSREGISTER" -f "$OUT_APP" 2>/dev/null || true
 
 echo ""
-echo "ビルド完了: $OUT_APP (v3.25.2) を更新しました。"
+echo "ビルド完了: $OUT_APP (v3.25.3) を更新しました。"
 if [ -z "${NO_OPEN:-}" ]; then
     open "$OUT_APP" 2>/dev/null || true
 fi

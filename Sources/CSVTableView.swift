@@ -165,13 +165,15 @@ enum CSVEngine {
                         continue
                     }
                 } else if u == 0x000D {
+                    // v3.25.3: クオート内の改行は CR / CRLF も元のまま保持する (以前は LF に変換していた)
                     if idx + 1 < len && ns.character(at: idx + 1) == 0x000A {
+                        fieldUnits.append(0x000D)
                         fieldUnits.append(0x000A)
                         currentLineNo += 1
                         idx += 2
                         continue
                     } else {
-                        fieldUnits.append(0x000A)
+                        fieldUnits.append(0x000D)
                         currentLineNo += 1
                         idx += 1
                         continue
@@ -390,6 +392,8 @@ final class CSVTableWorkspaceView: FlippedView, NSTableViewDataSource, NSTableVi
     // Parsed Data Model
     private var allRows: [[String]] = [[""]]
     private var sourceLines: [Int] = [1]
+    /// v3.25.3: 各行の元の列数。表示用に列数をそろえても、保存時は元の列数に戻すために使う
+    private var originalRowWidths: [Int] = [1]
     private var maxColumnCount: Int = 1
     private var activeDelimiter: UInt16 = 0x002C
     private var delimiterChoice: CSVDelimiterOption = .auto
@@ -666,6 +670,7 @@ final class CSVTableWorkspaceView: FlippedView, NSTableViewDataSource, NSTableVi
             fileExtension: currentFileExtension
         )
         allRows = parsed.rows
+        originalRowWidths = parsed.rows.map { $0.count }
         sourceLines = parsed.sourceLines
         maxColumnCount = max(1, parsed.maxColumns)
         activeDelimiter = parsed.delimiter
@@ -686,6 +691,9 @@ final class CSVTableWorkspaceView: FlippedView, NSTableViewDataSource, NSTableVi
         }
         while sourceLines.count < allRows.count {
             sourceLines.append((sourceLines.last ?? 0) + 1)
+        }
+        while originalRowWidths.count < allRows.count {
+            originalRowWidths.append(widest)
         }
     }
 
@@ -922,7 +930,9 @@ final class CSVTableWorkspaceView: FlippedView, NSTableViewDataSource, NSTableVi
         }
 
         let rawVal = (actualRowIdx < allRows.count && colIndex < allRows[actualRowIdx].count) ? allRows[actualRowIdx][colIndex] : ""
-        let singleLineDisplay = rawVal.replacingOccurrences(of: "\n", with: " ↵ ")
+        let singleLineDisplay = rawVal.replacingOccurrences(of: "\r\n", with: " ↵ ")
+            .replacingOccurrences(of: "\r", with: " ↵ ")
+            .replacingOccurrences(of: "\n", with: " ↵ ")
         let cellFont = NSFont(name: prefs.fontName, size: fontSize) ?? NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
         cell.textFieldRef.font = cellFont
         cell.dataRowIndex = actualRowIdx
@@ -1007,16 +1017,36 @@ final class CSVTableWorkspaceView: FlippedView, NSTableViewDataSource, NSTableVi
         let cIdx = cell.dataColIndex
         guard rIdx >= 0 && rIdx < allRows.count && cIdx >= 0 && cIdx < maxColumnCount else { return }
 
-        let edited = tf.stringValue.replacingOccurrences(of: " ↵ ", with: "\n")
-        if allRows[rIdx][cIdx] != edited {
+        // セル内改行は、元のセルが CRLF を使っていれば CRLF で戻す
+        let original = allRows[rIdx][cIdx]
+        let cellNewline = original.contains("\r\n") ? "\r\n" : "\n"
+        let originalDisplay = original.replacingOccurrences(of: "\r\n", with: " ↵ ")
+            .replacingOccurrences(of: "\r", with: " ↵ ")
+            .replacingOccurrences(of: "\n", with: " ↵ ")
+        guard tf.stringValue != originalDisplay else { return }
+        let edited = tf.stringValue.replacingOccurrences(of: " ↵ ", with: cellNewline)
+        if original != edited {
             allRows[rIdx][cIdx] = edited
+            if rIdx < originalRowWidths.count && cIdx >= originalRowWidths[rIdx] {
+                originalRowWidths[rIdx] = cIdx + 1
+            }
             commitChangesToDocument()
+        }
+    }
+
+    /// v3.25.3: 表示用にそろえた列を、保存時は元の列数に戻す (元の列数より後ろが空のときだけ削る)
+    private func rowsForSerialization() -> [[String]] {
+        return allRows.enumerated().map { (i, row) in
+            let original = i < originalRowWidths.count ? originalRowWidths[i] : row.count
+            var keep = row.count
+            while keep > max(1, original) && row[keep - 1].isEmpty { keep -= 1 }
+            return Array(row.prefix(keep))
         }
     }
 
     private func commitChangesToDocument() {
         let serialized = CSVEngine.serialize(
-            rows: allRows,
+            rows: rowsForSerialization(),
             delimiter: activeDelimiter,
             lineEnding: currentLineEnding,
             preserveTrailingNewline: hadTrailingNewline
@@ -1036,7 +1066,7 @@ final class CSVTableWorkspaceView: FlippedView, NSTableViewDataSource, NSTableVi
             req()
         } else {
             let serialized = CSVEngine.serialize(
-                rows: allRows,
+                rows: rowsForSerialization(),
                 delimiter: activeDelimiter,
                 lineEnding: currentLineEnding,
                 preserveTrailingNewline: hadTrailingNewline
@@ -1103,6 +1133,7 @@ final class CSVTableWorkspaceView: FlippedView, NSTableViewDataSource, NSTableVi
             insertIdx = allRows.count
         }
         allRows.insert(emptyRow, at: insertIdx)
+        originalRowWidths.insert(maxColumnCount, at: min(insertIdx, originalRowWidths.count))
         sourceLines.insert((insertIdx > 0 && insertIdx - 1 < sourceLines.count) ? sourceLines[insertIdx - 1] + 1 : 1, at: insertIdx)
         recomputeVisibleRows()
         tableView.reloadData()
@@ -1123,6 +1154,7 @@ final class CSVTableWorkspaceView: FlippedView, NSTableViewDataSource, NSTableVi
             if allRows.count > 1 {
                 allRows.remove(at: rIdx)
                 if rIdx < sourceLines.count { sourceLines.remove(at: rIdx) }
+                if rIdx < originalRowWidths.count { originalRowWidths.remove(at: rIdx) }
             } else {
                 allRows[0] = Array(repeating: "", count: maxColumnCount)
             }
@@ -1134,6 +1166,8 @@ final class CSVTableWorkspaceView: FlippedView, NSTableViewDataSource, NSTableVi
 
     @objc private func addColumnAction() {
         maxColumnCount += 1
+        // 明示的に列を追加したときは、全行がその列を持つ
+        originalRowWidths = Array(repeating: maxColumnCount, count: allRows.count)
         for i in 0..<allRows.count {
             if useFirstRowAsHeader && i == 0 {
                 allRows[i].append("Col \(maxColumnCount)")
@@ -1246,7 +1280,7 @@ final class CSVTableWorkspaceView: FlippedView, NSTableViewDataSource, NSTableVi
         let dCol = tableCol - 1
         guard actualRow < allRows.count && dCol < allRows[actualRow].count,
               let url = URLDetector.firstURL(in: allRows[actualRow][dCol]) else { return false }
-        NSWorkspace.shared.open(url)
+        URLDetector.openSafely(url)
         return true
     }
 
@@ -1397,7 +1431,7 @@ private final class CSVPaddedCellView: NSTableCellView {
 
     @objc private func openLinkBtnClicked() {
         guard let u = detectedURL else { return }
-        NSWorkspace.shared.open(u)
+        URLDetector.openSafely(u)
     }
 
     override func layout() {
