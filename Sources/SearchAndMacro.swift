@@ -688,17 +688,30 @@ enum SearchEngine {
                     if doReplace {
                         let (replacedText, cnt) = replaceAll(in: decoded, config: config)
                         if cnt > 0 {
+                            // v3.25.1: 失敗を握りつぶさず、そのファイルはスキップして結果に「失敗」と出す
+                            guard let outData = detectedEnc.encode(string: replacedText) else {
+                                pendingLines.append("\(fileURL.path)(1,1)  [\(detectedEnc.rawValue)]: 置換失敗 (\(detectedEnc.rawValue) で表せない文字が置換後に含まれるため、変更しませんでした)")
+                                flushProgress(force: false, isRunning: true, cancelled: false)
+                                continue
+                            }
                             if config.grepBackupOnReplace {
                                 let bakURL = fileURL.appendingPathExtension("bak")
-                                try? fm.removeItem(at: bakURL)
-                                try? data.write(to: bakURL)
+                                do {
+                                    try data.write(to: bakURL, options: .atomic)
+                                } catch {
+                                    pendingLines.append("\(fileURL.path)(1,1)  [\(detectedEnc.rawValue)]: 置換失敗 (バックアップ .bak を作成できないため、変更しませんでした: \(error.localizedDescription))")
+                                    flushProgress(force: false, isRunning: true, cancelled: false)
+                                    continue
+                                }
                             }
-                            if let outData = detectedEnc.encode(string: replacedText) {
-                                try? outData.write(to: fileURL)
+                            do {
+                                try outData.write(to: fileURL, options: .atomic)
                                 pendingLines.append("\(fileURL.path)(1,1)  [\(detectedEnc.rawValue)]: \(cnt)箇所を置換しました")
                                 latestHitPreview = "\(rel): \(cnt)箇所を置換"
                                 totalHits += cnt
                                 matchedFiles += 1
+                            } catch {
+                                pendingLines.append("\(fileURL.path)(1,1)  [\(detectedEnc.rawValue)]: 置換失敗 (書き込みエラー: \(error.localizedDescription))")
                             }
                         }
                         flushProgress(force: false, isRunning: true, cancelled: false)
@@ -756,97 +769,6 @@ enum SearchEngine {
             }
             flushProgress(force: true, isRunning: false, cancelled: wasCancelled, extraFooter: footer)
         }
-    }
-
-    static func runGrep(config: SearchConfiguration, doReplace: Bool) -> String {
-        let folderURL = URL(fileURLWithPath: (config.grepFolderPath as NSString).expandingTildeInPath)
-        let fm = FileManager.default
-        let excludeSet = Set(
-            config.grepExcludeDirs.replacingOccurrences(of: ";", with: ",")
-                .split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-        )
-        let allowedExts: Set<String> = Set(
-            config.grepFileMask.replacingOccurrences(of: ";", with: ",").replacingOccurrences(of: "*.", with: "")
-                .split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-                .filter { !$0.isEmpty && $0 != "*" }
-        )
-
-        if config.matchMode == .regex, (try? buildRegex(for: config)) == nil {
-            return "■ Grepエラー: 正規表現の構文が不正です -> \(config.query)\n"
-        }
-
-        var report: [String] = [makeGrepHeader(config: config, doReplace: doReplace).trimmingCharacters(in: .newlines) + "\n"]
-
-        var totalHits = 0
-        var matchedFiles = 0
-        var enumOpts: FileManager.DirectoryEnumerationOptions = [.skipsHiddenFiles]
-        if !config.grepIncludeSubfolders { enumOpts.insert(.skipsSubdirectoryDescendants) }
-
-        if let enumerator = fm.enumerator(at: folderURL, includingPropertiesForKeys: [.isDirectoryKey], options: enumOpts) {
-            for case let fileURL as URL in enumerator {
-                let name = fileURL.lastPathComponent
-                if excludeSet.contains(name) {
-                    enumerator.skipDescendants()
-                    continue
-                }
-                if ((try? fileURL.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false) { continue }
-                if !allowedExts.isEmpty && !allowedExts.contains(fileURL.pathExtension.lowercased()) { continue }
-                if fileURL.pathExtension.lowercased() == "bak" { continue }
-
-                guard let data = try? Data(contentsOf: fileURL), data.count < 20_000_000 else { continue }
-                if data.prefix(512).contains(0) { continue }
-
-                let (decoded, detectedEnc) = TextEncodingOption.decode(data: data, forced: config.grepEncoding)
-                if doReplace {
-                    let (replacedText, cnt) = replaceAll(in: decoded, config: config)
-                    if cnt > 0 {
-                        if config.grepBackupOnReplace {
-                            let bakURL = fileURL.appendingPathExtension("bak")
-                            try? fm.removeItem(at: bakURL)
-                            try? data.write(to: bakURL)
-                        }
-                        if let outData = detectedEnc.encode(string: replacedText) {
-                            try? outData.write(to: fileURL)
-                            report.append("\(fileURL.path)(1,1)  [\(detectedEnc.rawValue)]: \(cnt)箇所を置換しました")
-                            totalHits += cnt
-                            matchedFiles += 1
-                        }
-                    }
-                    continue
-                }
-
-                let lines = decoded.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
-                var fileHit = false
-                for (lineIdx, line) in lines.enumerated() {
-                    let matches = allMatches(in: line, config: config)
-                    if !matches.isEmpty {
-                        fileHit = true
-                        totalHits += matches.count
-                        let colPos = matches[0].location + 1
-                        switch config.grepOutputStyle {
-                        case .matchingLines:
-                            report.append("\(fileURL.path)(\(lineIdx + 1),\(colPos))  [\(detectedEnc.rawValue)]: \(line)")
-                        case .matchedPartsOnly:
-                            let nsLine = line as NSString
-                            for m in matches {
-                                report.append("\(fileURL.path)(\(lineIdx + 1),\(m.location + 1))  [\(detectedEnc.rawValue)]: \(nsLine.substring(with: m))")
-                            }
-                        case .fileNamesOnly:
-                            break
-                        }
-                    }
-                }
-                if fileHit {
-                    matchedFiles += 1
-                    if config.grepOutputStyle == .fileNamesOnly {
-                        report.append("\(fileURL.path)(1,1)  [\(detectedEnc.rawValue)]")
-                    }
-                }
-            }
-        }
-
-        report.append("\n\(totalHits) 個が検索されました。(\(matchedFiles) ファイル)")
-        return report.joined(separator: "\n")
     }
 }
 
