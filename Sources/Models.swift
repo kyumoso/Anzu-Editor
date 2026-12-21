@@ -619,8 +619,24 @@ final class DocumentTab {
     var lastTailFileSize: UInt64 = 0
     /// v3.25.1: tail -f で大きなファイルの末尾だけを読み込んでいるとき true。上書き保存を禁止するために使う
     var isPartialContent: Bool = false
+    /// v3.25.4: タブごとの取り消し履歴。以前は全タブで 1 つを共有していたため、
+    /// タブを切り替えてから ⌘Z を押すと別のタブの本文に取り消しが適用されていた
+    let undoManager = UndoManager()
+    /// v3.25.4: タブを切り替えても戻ったときに同じ位置から続けられるよう、カーソルとスクロール位置を覚えておく
+    var savedSelection: NSRange?
+    var savedScrollOrigin: NSPoint?
+    /// v3.25.4: 利用者が文字コードを指定して開き直したとき true。外部更新の再読み込みでもその文字コードを使う
+    var encodingChosenByUser: Bool = false
+    /// v3.25.4: ファイルが外部で削除・移動されたことを通知済みなら true (同じ通知を繰り返さない)
+    var missingOnDiskNotified: Bool = false
 
     var isDirty: Bool { text != savedText }
+
+    /// v3.25.4: タブを別のウィンドウへ移すときに呼ぶ。取り消し履歴の各操作は元のウィンドウのテキストビューに
+    /// 結び付いているため、残したまま移すと、移動先での ⌘Z が元のウィンドウの別ファイルを書き換えてしまう
+    func discardUndoHistoryForWindowMove() {
+        undoManager.removeAllActions()
+    }
 
     private static func countLines(in s: String) -> Int {
         var count = 1
