@@ -883,6 +883,11 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
 
     func selectTab(at index: Int) {
         guard index >= 0 && index < tabs.count else { return }
+        // v3.25.4: 今表示しているタブのカーソルとスクロール位置を覚えておき、戻ってきたときに復元する
+        if let shown = textView.activeTab {
+            shown.savedSelection = textView.selectedRange()
+            shown.savedScrollOrigin = editorScroll.contentView.bounds.origin
+        }
         activeTabIndex = index
         let tab = tabs[index]
         let prefs = PreferencesManager.shared.prefs
@@ -958,6 +963,7 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
         tabBar.reload(tabs: tabs, activeIndex: activeTabIndex)
         tabBar.needsLayout = true
         updateToolbarToggleHighlights()
+        restoreSelectionAndScroll(of: tab)
         currentEditor.notifyCursor()
 
         let pathInfo = tab.fileURL?.path ?? tab.title
@@ -965,6 +971,35 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
         if !csvTableVisible {
             window?.makeFirstResponder(currentEditor)
         }
+    }
+
+    /// v3.25.4: タブに覚えておいたカーソルとスクロール位置を復元する (本文の長さに合わせて切り詰める)
+    private func restoreSelectionAndScroll(of tab: DocumentTab) {
+        let len = (textView.string as NSString).length
+        let sel = tab.savedSelection ?? NSRange(location: 0, length: 0)
+        let loc = min(max(0, sel.location), len)
+        let selLen = min(max(0, sel.length), len - loc)
+        textView.setSelectedRange(NSRange(location: loc, length: selLen))
+        let origin = tab.savedScrollOrigin ?? .zero
+        let clipH = editorScroll.contentView.bounds.height
+        // 戻り先までのレイアウトを先に済ませておく (まだレイアウトされていないと手前で止まってしまうため)
+        if origin.y > 0, let lm = textView.layoutManager, let tc = textView.textContainer {
+            lm.ensureLayout(forBoundingRect: NSRect(x: 0, y: 0, width: tc.size.width, height: origin.y + clipH), in: tc)
+        }
+        editorScroll.contentView.scroll(to: NSPoint(x: max(0, origin.x), y: max(0, origin.y)))
+        editorScroll.reflectScrolledClipView(editorScroll.contentView)
+    }
+
+    // MARK: - Per-tab Undo (v3.25.4)
+    /// 取り消し履歴をタブごとに分ける。テキストビューは全タブで共有しているため、
+    /// 共通の履歴のままだと別のタブの本文に取り消しが適用されてしまう。
+    func undoManager(for view: NSTextView) -> UndoManager? {
+        if let tab = (view as? AnzuTextView)?.activeTab { return tab.undoManager }
+        return tabs.isEmpty ? nil : activeTab.undoManager
+    }
+
+    func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? {
+        return tabs.isEmpty ? nil : activeTab.undoManager
     }
 
     func confirmCanCloseTab(at index: Int) -> Bool {
@@ -1418,6 +1453,7 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
         // 途中から読んだ場合は先頭の文字が欠けて判別を誤りやすいので、今の文字コードのまま読む
         let (decoded, enc) = TextEncodingOption.decode(data: data, forced: isPartial ? tab.encoding : .autoDetect)
         let changedText = (decoded != tab.text)
+        if changedText { tab.undoManager.removeAllActions() }
         tab.text = decoded
         tab.encoding = enc
         tab.lineEnding = LineEndingOption.detect(in: decoded)
@@ -1673,13 +1709,10 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
         let ed = currentEditor
         let cfg = SearchState.shared.config
         let sel = ed.selectedRange()
-        if sel.length > 0 {
-            let subMatches = SearchEngine.allMatches(in: ed.string, range: sel, config: cfg)
-            if subMatches.first == sel {
-                let (rep, _) = SearchEngine.replaceAll(in: (ed.string as NSString).substring(with: sel), config: cfg)
-                ed.insertText(rep, replacementRange: sel)
-                syncEditorToActiveTab()
-            }
+        // v3.25.4: 前後の文字を含めて一致を確かめ、その一致に対する置換結果を使う
+        if let r = SearchEngine.singleReplacement(in: ed.string, matching: sel, config: cfg) {
+            ed.insertText(r.text, replacementRange: r.range)
+            syncEditorToActiveTab()
         }
         return performFindStep(forward: true)
     }
@@ -1717,6 +1750,7 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
         if let rIdx = reuseTabIndex, rIdx >= 0 && rIdx < tabs.count {
             targetTab = tabs[rIdx]
             cancelGrepSession(forTabID: targetTab.id)
+            targetTab.undoManager.removeAllActions()
             targetTab.text = header
             targetTab.title = "\(prefixTitle) [走査中]"
             targetTab.isGrepResult = true
@@ -2007,9 +2041,21 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
                 pollTailForTab(at: idx, forceScrollBottom: false)
                 continue
             }
-            guard let url = tab.fileURL,
-                  let attrs = try? fm.attributesOfItem(atPath: url.path),
-                  let diskMod = attrs[.modificationDate] as? Date else { continue }
+            guard let url = tab.fileURL else { continue }
+            guard let attrs = try? fm.attributesOfItem(atPath: url.path),
+                  let diskMod = attrs[.modificationDate] as? Date else {
+                // v3.25.4: ファイルが外部で削除・移動されたときは 1 回だけ知らせる (以前は何も表示しなかった)
+                if !fm.fileExists(atPath: url.path) && !tab.missingOnDiskNotified {
+                    tab.missingOnDiskNotified = true
+                    let a = NSAlert()
+                    a.alertStyle = .warning
+                    a.messageText = "「\(tab.title)」がディスク上から削除されたか、移動されました"
+                    a.informativeText = "タブの内容はそのまま残っています。保存すると元の場所 (\(url.path)) にファイルを作り直します。"
+                    a.runModal()
+                }
+                continue
+            }
+            tab.missingOnDiskNotified = false
 
             if let known = tab.lastKnownModDate, diskMod.timeIntervalSince(known) > 0.5 {
                 tab.lastKnownModDate = diskMod
@@ -2028,7 +2074,8 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
                 a.addButton(withTitle: "再読み込み")
                 a.addButton(withTitle: "現在の内容を維持")
                 if a.runModal() == .alertFirstButtonReturn {
-                    reloadTabFromDisk(at: idx, forcedEncoding: .autoDetect)
+                    // v3.25.4: 文字コードを指定して開き直したタブは、その文字コードのまま読み直す
+                    reloadTabFromDisk(at: idx, forcedEncoding: tab.encodingChosenByUser ? tab.encoding : .autoDetect)
                 }
             }
         }
@@ -2043,8 +2090,11 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
         let tab = tabs[index]
         let strictOK = TextEncodingOption.decodeStrictForGrep(data: data, forced: forcedEncoding) != nil
         let (decoded, enc) = TextEncodingOption.decode(data: data, forced: forcedEncoding)
+        tab.undoManager.removeAllActions()
         tab.text = decoded
         tab.encoding = enc
+        tab.encodingChosenByUser = (forcedEncoding != .autoDetect)
+        tab.missingOnDiskNotified = false
         tab.lineEnding = LineEndingOption.detect(in: decoded)
         tab.isPartialContent = false
         tab.markSaved()
@@ -2204,13 +2254,19 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
             return false
         }
 
-        if PreferencesManager.shared.prefs.createBackupOnSave, FileManager.default.fileExists(atPath: url.path) {
+        // v3.25.4: シンボリックリンクはリンク先に書き込む (一時ファイル経由の保存でリンクが普通のファイルに置き換わらないように)。
+        // また、元のファイルの権限 (chmod +x など) を保存後に戻す
+        let fm = FileManager.default
+        let writeURL = url.resolvingSymlinksInPath()
+        let originalPermissions = (try? fm.attributesOfItem(atPath: writeURL.path))?[.posixPermissions] as? NSNumber
+
+        if PreferencesManager.shared.prefs.createBackupOnSave, fm.fileExists(atPath: writeURL.path) {
             let bak = url.appendingPathExtension("bak")
             do {
-                if FileManager.default.fileExists(atPath: bak.path) {
-                    try FileManager.default.removeItem(at: bak)
+                if fm.fileExists(atPath: bak.path) {
+                    try fm.removeItem(at: bak)
                 }
-                try FileManager.default.copyItem(at: url, to: bak)
+                try fm.copyItem(at: writeURL, to: bak)
             } catch {
                 showSaveErrorAlert(
                     title: "バックアップ (.bak) を作成できなかったため、保存を中止しました",
@@ -2221,25 +2277,51 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
         }
 
         do {
-            try outData.write(to: url, options: .atomic)
+            try outData.write(to: writeURL, options: .atomic)
         } catch {
             showSaveErrorAlert(title: "「\(url.lastPathComponent)」を保存できませんでした", detail: error.localizedDescription)
             return false
         }
+        if let perms = originalPermissions {
+            try? fm.setAttributes([.posixPermissions: perms], ofItemAtPath: writeURL.path)
+        }
+        tab.missingOnDiskNotified = false
 
         PreferencesManager.shared.pushRecentFile(url)
         tab.encoding = saveEncoding
         if tab.text != finalStr {
-            tab.text = finalStr
-            // 画面上のテキストも保存した内容 (改行コード変換後) にそろえる
+            // 画面上のテキストも保存した内容 (改行コード変換後) にそろえる。
+            // v3.25.4: 以前は textView.string を丸ごと差し替えていたため、取り消し履歴の位置がずれ、
+            // カーソルも行頭に飛んでいた。取り消しできる編集として置き換え、カーソルとスクロール位置を保つ
             if let idx = tabs.firstIndex(where: { $0.id == tab.id }), idx == activeTabIndex {
+                let oldNS = textView.string as NSString
                 let sel = textView.selectedRange()
-                textView.string = finalStr
+                let origin = editorScroll.contentView.bounds.origin
+                let useLF = (tab.lineEnding == .lf)
+                func mappedLocation(_ loc: Int) -> Int {
+                    let prefix = oldNS.substring(to: min(max(0, loc), oldNS.length)).replacingOccurrences(of: "\r\n", with: "\n")
+                    let converted = useLF ? prefix : prefix.replacingOccurrences(of: "\n", with: "\r\n")
+                    return (converted as NSString).length
+                }
+                let newStart = mappedLocation(sel.location)
+                let newEnd = mappedLocation(NSMaxRange(sel))
+                textView.breakUndoCoalescing()
+                textView.replaceAllPreservingUndo(finalStr)
+                textView.undoManager?.setActionName("改行コードの統一")
+                textView.breakUndoCoalescing()
+                tab.text = finalStr
                 textView.invalidateLineCache()
                 splitTextView.invalidateLineCache()
                 let len = (finalStr as NSString).length
-                textView.setSelectedRange(NSRange(location: min(sel.location, len), length: 0))
+                let loc = min(newStart, len)
+                textView.setSelectedRange(NSRange(location: loc, length: max(0, min(newEnd, len) - loc)))
+                editorScroll.contentView.scroll(to: origin)
+                editorScroll.reflectScrolledClipView(editorScroll.contentView)
                 refreshHighlightingAndPreview()
+            } else {
+                // 表示していないタブは本文だけ差し替えるので、そのタブの取り消し履歴は使えなくなる
+                tab.text = finalStr
+                tab.undoManager.removeAllActions()
             }
         }
         tab.markSaved()

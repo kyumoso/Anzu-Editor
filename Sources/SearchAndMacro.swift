@@ -335,6 +335,44 @@ enum SearchEngine {
         return (mutable as String, matches.count)
     }
 
+    /// v3.25.4: 「置換して次へ」用。選択範囲が検索に一致しているとき、置換する範囲と置換後の文字列を返す。
+    /// 以前は選択範囲の文字列だけを取り出して置換し直していたため、後読みや `\b` など
+    /// 前後の文字を見る正規表現が一致せず、置換されないまま次へ進んでいた。
+    static func singleReplacement(in text: String, matching sel: NSRange, config: SearchConfiguration) -> (range: NSRange, text: String)? {
+        let ns = text as NSString
+        guard sel.length > 0, NSMaxRange(sel) <= ns.length else { return nil }
+        let repStr = effectiveReplacement(for: config)
+
+        var regexMatch: NSTextCheckingResult?
+        if config.matchMode == .fuzzyWidth {
+            guard allMatches(in: text, range: sel, config: config).first == sel else { return nil }
+        } else {
+            guard let rx = try? buildRegex(for: config) else { return nil }
+            // 前後の文字も見えるようにして (transparent bounds)、選択範囲の端を行頭・行末扱いしない
+            guard let m = rx.firstMatch(in: text, options: [.withTransparentBounds, .withoutAnchoringBounds], range: sel),
+                  m.range == sel else { return nil }
+            regexMatch = m
+        }
+
+        let orig = ns.substring(with: sel)
+        switch config.replaceStyle {
+        case .matchedPart:
+            if config.matchMode == .regex, let m = regexMatch, let rx = try? buildRegex(for: config) {
+                return (sel, rx.replacementString(for: m, in: text, offset: 0, template: repStr))
+            }
+            return (sel, repStr)
+        case .insertBefore:
+            return (sel, repStr + orig)
+        case .insertAfter:
+            return (sel, orig + repStr)
+        case .entireLine:
+            let lr = ns.lineRange(for: sel)
+            let existing = ns.substring(with: lr)
+            let ending = existing.hasSuffix("\r\n") ? "\r\n" : (existing.hasSuffix("\n") ? "\n" : "")
+            return (lr, repStr + ending)
+        }
+    }
+
     /// UTF-16 のオフセットを、1 始まりの「文字 (Unicode スカラー) 単位」の桁番号に変換する
     static func unicodeColumn(in line: String, utf16Offset: Int) -> Int {
         let ns = line as NSString
