@@ -632,6 +632,12 @@ final class DocumentTab {
 
     var isDirty: Bool { text != savedText }
 
+    /// v3.25.4: タブを別のウィンドウへ移すときに呼ぶ。取り消し履歴の各操作は元のウィンドウのテキストビューに
+    /// 結び付いているため、残したまま移すと、移動先での ⌘Z が元のウィンドウの別ファイルを書き換えてしまう
+    func discardUndoHistoryForWindowMove() {
+        undoManager.removeAllActions()
+    }
+
     private static func countLines(in s: String) -> Int {
         var count = 1
         for byte in s.utf8 where byte == 0x0A { count &+= 1 }

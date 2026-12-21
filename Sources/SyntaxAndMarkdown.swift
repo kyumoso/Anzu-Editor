@@ -147,11 +147,11 @@ enum SyntaxHighlighter {
     }
 
     /// Full syntax + emphasis + search-hit pass (called only on text edit, tab switch, theme/zoom, or search change).
-    static func highlight(textStorage: NSTextStorage, fileURL: URL?, rainbowCSV: Bool, selectedRange: NSRange, fontSizeOverride: CGFloat? = nil) {
-        let fullText = textStorage.string
+    static func highlight(textStorage liveStorage: NSTextStorage, fileURL: URL?, rainbowCSV: Bool, selectedRange: NSRange, fontSizeOverride: CGFloat? = nil) {
+        let fullText = String(liveStorage.mutableString)
         let nsStr = fullText as NSString
         let fullRange = NSRange(location: 0, length: nsStr.length)
-        let storageID = ObjectIdentifier(textStorage)
+        let storageID = ObjectIdentifier(liveStorage)
         guard fullRange.length > 0 else {
             overlayStates.removeValue(forKey: storageID)
             return
@@ -171,6 +171,9 @@ enum SyntaxHighlighter {
         paraStyle.tabStops = []
         paraStyle.defaultTabInterval = CGFloat(max(2, tabW)) * unitW
 
+        // v3.25.4: 色付けは作業用のバッファで行い、最後に変わった部分だけを画面側へ反映する。
+        // 以前は 1 文字入力するたびに全文の属性を上書きしていたため、文書全体のレイアウトがやり直しになっていた
+        let textStorage = NSMutableAttributedString(string: fullText)
         textStorage.beginEditing()
         textStorage.setAttributes([
             .font: font,
@@ -290,6 +293,35 @@ enum SyntaxHighlighter {
         )
         overlayStates[storageID] = state
         textStorage.endEditing()
+        // 画面側は全角文字などのフォントを AppKit が代替フォントに補正しているので、同じ補正をかけてから比べる
+        textStorage.fixAttributes(in: fullRange)
+        applyChangedAttributes(from: textStorage, to: liveStorage)
+    }
+
+    /// v3.25.4: 属性が変わった範囲だけを書き換える (変わっていない部分のレイアウトを保つため)
+    private static func applyChangedAttributes(from desired: NSAttributedString, to live: NSTextStorage) {
+        let length = min(desired.length, live.length)
+        var changes: [(range: NSRange, attrs: [NSAttributedString.Key: Any])] = []
+        var pos = 0
+        while pos < length {
+            var wantRange = NSRange()
+            var haveRange = NSRange()
+            let want = desired.attributes(at: pos, effectiveRange: &wantRange)
+            let have = live.attributes(at: pos, effectiveRange: &haveRange)
+            let end = min(NSMaxRange(wantRange), NSMaxRange(haveRange), length)
+            if !(want as NSDictionary).isEqual(to: have) {
+                if let last = changes.last, NSMaxRange(last.range) == pos, (last.attrs as NSDictionary).isEqual(to: want) {
+                    changes[changes.count - 1].range.length += end - pos
+                } else {
+                    changes.append((NSRange(location: pos, length: end - pos), want))
+                }
+            }
+            pos = end
+        }
+        guard !changes.isEmpty else { return }
+        live.beginEditing()
+        for change in changes { live.setAttributes(change.attrs, range: change.range) }
+        live.endEditing()
     }
 
     /// Lightweight differential pass for cursor movement & selection changes (no regex or full-document attribute reset!).
@@ -362,7 +394,7 @@ enum SyntaxHighlighter {
     }
 
     private static func applyDynamicOverlaysInEditingSession(
-        textStorage: NSTextStorage,
+        textStorage: NSMutableAttributedString,
         nsStr: NSString,
         prefs: AppPreferences,
         isDark: Bool,
@@ -470,7 +502,7 @@ enum SyntaxHighlighter {
         return nil
     }
 
-    private static func applyRegex(_ pattern: String, to storage: NSTextStorage, in range: NSRange, color: NSColor, font: NSFont?, anchorsMatchLines: Bool = false) {
+    private static func applyRegex(_ pattern: String, to storage: NSMutableAttributedString, in range: NSRange, color: NSColor, font: NSFont?, anchorsMatchLines: Bool = false) {
         guard let rx = cachedRegex(pattern, anchorsMatchLines: anchorsMatchLines) else { return }
         rx.enumerateMatches(in: storage.string, options: [], range: range) { match, _, _ in
             guard let r = match?.range else { return }

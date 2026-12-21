@@ -1984,8 +1984,13 @@ final class AnzuTextView: NSTextView {
         var absoluteTextX: CGFloat = padLeft
         if let lm = layoutManager, let tc = textContainer, lineIndex < starts.count {
             let ns = string as NSString
-            lm.ensureLayout(for: tc)
             let lineStartChar = starts[lineIndex]
+            // v3.25.4: 以前は 1 文字入力するたびに文書全体をレイアウトし直していたため、大きなファイルで入力が固まっていた。
+            // 必要なのはこの行の位置だけなので、この行までのレイアウトにとどめる
+            let lineLen = min((lineStr as NSString).length + 1, ns.length - lineStartChar)
+            if lineLen > 0 {
+                lm.ensureLayout(forCharacterRange: NSRange(location: lineStartChar, length: lineLen))
+            }
             let docCharIdx = lineStartChar + utf16Offset
             if utf16Offset == 0 {
                 if docCharIdx < ns.length {

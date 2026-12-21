@@ -206,6 +206,7 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
         NotificationCenter.default.addObserver(self, selector: #selector(onSearchHighlightChanged), name: .anzuSearchHighlightChanged, object: nil)
 
         if let provided = initialTab {
+            provided.discardUndoHistoryForWindowMove()
             tabs.append(provided)
             if provided.isTailFollowEnabled {
                 startTailMonitoring(for: provided)
@@ -1080,6 +1081,7 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
     }
 
     func receiveDockedTab(_ incoming: DocumentTab, atScreenPoint screenPt: NSPoint) {
+        incoming.discardUndoHistoryForWindowMove()
         if incoming.isTailFollowEnabled {
             startTailMonitoring(for: incoming)
         }
