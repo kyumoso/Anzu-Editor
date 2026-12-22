@@ -1,0 +1,54 @@
+name: build
+
+# PR ではビルドとテストだけを行う。リリースを公開すると、アプリ内アップデートで使う zip を作って添付する。
+on:
+  pull_request:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # NSGlassEffectView のコンパイルに macOS 26 SDK が必要
+    runs-on: macos-26
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Rust のターゲットを追加
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: ビルド
+        run: ANZU_DIST_DIR=dist ANZU_ARCHS="arm64 x86_64" ./build_anzu.command
+
+      - name: テスト
+        run: |
+          cargo test --manifest-path RustGrepCore/Cargo.toml
+          swiftc -swift-version 5 Sources/Updater.swift Tests/UpdaterTests/main.swift -o "$RUNNER_TEMP/updater_tests"
+          "$RUNNER_TEMP/updater_tests" "dist/Anzu Editor.app"
+
+      - name: 起動確認
+        run: |
+          open "dist/Anzu Editor.app"
+          sleep 5
+          pgrep -x AnzuEditor
+
+      - name: リリースに添付
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version="$(plutil -extract CFBundleShortVersionString raw "dist/Anzu Editor.app/Contents/Info.plist")"
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::タグ $TAG とアプリの版数 $version が一致しません"
+            exit 1
+          fi
+          ditto -c -k --sequesterRsrc --keepParent "dist/Anzu Editor.app" "$RUNNER_TEMP/AnzuEditor-$TAG.zip"
+          gh release upload "$TAG" "$RUNNER_TEMP/AnzuEditor-$TAG.zip" --clobber --repo "$GITHUB_REPOSITORY"

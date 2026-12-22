@@ -1,6 +1,6 @@
 import Cocoa
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemValidation {
     static weak var shared: AppDelegate?
     var windowControllers: [MainWindowController] = []
     weak var activeMainWindowController: MainWindowController?
@@ -23,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             createWindow(with: nil)
         }
         NSApp.activate(ignoringOtherApps: true)
+        UpdateController.shared.checkInBackgroundIfNeeded()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -74,10 +75,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         for wc in windowControllers {
             if !wc.confirmSaveAllDirtyTabsBeforeClosing() {
+                UpdateController.shared.terminationCancelled()
                 return .terminateCancel
             }
         }
-        return .terminateNow
+        // v3.26.0: 準備済みの更新があれば、保存確認が済んだここで新しいアプリに入れ替える
+        return UpdateController.shared.installBeforeTermination() ? .terminateNow : .terminateCancel
+    }
+
+    // MARK: - Software Update (v3.26.0)
+    @objc func checkForUpdatesAction() {
+        UpdateController.shared.checkFromMenu()
+    }
+
+    @objc func toggleAutoCheckUpdatesAction() {
+        UpdateController.shared.autoCheckEnabled.toggle()
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(toggleAutoCheckUpdatesAction) {
+            menuItem.state = UpdateController.shared.autoCheckEnabled ? .on : .off
+        }
+        return true
     }
 
     func findDockTargetWindow(excluding sourceWC: MainWindowController, atScreenPoint screenPt: NSPoint) -> MainWindowController? {
@@ -274,6 +293,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // App
         let appItem = NSMenuItem(); let appMenu = NSMenu()
         appMenu.addItem(withTitle: "Anzu Editor について", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        let updateItem = NSMenuItem(title: "アップデートを確認...", action: #selector(AppDelegate.checkForUpdatesAction), keyEquivalent: "")
+        updateItem.target = self
+        appMenu.addItem(updateItem)
+        let autoUpdateItem = NSMenuItem(title: "起動時にアップデートを自動で確認", action: #selector(AppDelegate.toggleAutoCheckUpdatesAction), keyEquivalent: "")
+        autoUpdateItem.target = self
+        appMenu.addItem(autoUpdateItem)
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "共通設定 / タイプ別設定...", action: #selector(MainWindowController.openPreferencesAction), keyEquivalent: ",")
         appMenu.addItem(.separator())
