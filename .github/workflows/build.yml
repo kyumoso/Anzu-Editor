@@ -1,0 +1,104 @@
+name: build
+
+# PR ではビルドとテストだけを行う。リリースを公開すると、アプリ内アップデートで使う zip を作って添付する。
+on:
+  pull_request:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # NSGlassEffectView のコンパイルに macOS 26 SDK が必要
+    runs-on: macos-26
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Rust のターゲットを追加
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: ビルド
+        run: ANZU_DIST_DIR=dist ANZU_ARCHS="arm64 x86_64" ./build_anzu.command
+
+      - name: テスト
+        run: |
+          cargo test --manifest-path RustGrepCore/Cargo.toml
+          swiftc -swift-version 5 Sources/Updater.swift Tests/UpdaterTests/main.swift -o "$RUNNER_TEMP/updater_tests"
+          "$RUNNER_TEMP/updater_tests" "dist/Anzu Editor.app"
+
+      - name: 起動確認
+        run: |
+          open "dist/Anzu Editor.app"
+          sleep 5
+          pgrep -x AnzuEditor
+
+      - name: リリースに添付
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version="$(plutil -extract CFBundleShortVersionString raw "dist/Anzu Editor.app/Contents/Info.plist")"
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::タグ $TAG とアプリの版数 $version が一致しません"
+            exit 1
+          fi
+          ditto -c -k --sequesterRsrc --keepParent "dist/Anzu Editor.app" "$RUNNER_TEMP/AnzuEditor-$TAG.zip"
+          gh release upload "$TAG" "$RUNNER_TEMP/AnzuEditor-$TAG.zip" --clobber --repo "$GITHUB_REPOSITORY"
+
+  # 一時的な確認用 (マージ前に削除する)
+  e2e:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: e2e
+        run: |
+          set -x
+          rustup target add aarch64-apple-darwin
+          W="$RUNNER_TEMP/w"; mkdir -p "$W/srv"
+          ANZU_DIST_DIR="$W/new" ANZU_ARCHS=arm64 ./build_anzu.command >/dev/null 2>&1
+          ditto -c -k --sequesterRsrc --keepParent "$W/new/Anzu Editor.app" "$W/srv/AnzuEditor-v3.26.0.zip"
+          SHA=$(shasum -a 256 "$W/srv/AnzuEditor-v3.26.0.zip" | cut -d' ' -f1)
+          printf '{"tag_name":"v3.26.0","body":"## テスト\\n- 変更点その1\\n- 変更点その2","assets":[{"name":"AnzuEditor-v3.26.0.zip","state":"uploaded","browser_download_url":"http://localhost:8123/AnzuEditor-v3.26.0.zip","digest":"sha256:%s"}]}' "$SHA" > "$W/srv/latest"
+          (cd "$W/srv" && nohup python3 -m http.server 8123 >"$W/http.log" 2>&1 &)
+          sed -i '' 's#https://api.github.com/repos/kyumoso/Anzu-Editor/releases/latest#http://localhost:8123/latest#; s#return url.scheme == "https".*#return true#' Sources/Updater.swift
+          sed -i '' 's#^VERSION=.*#VERSION="3.25.9"#; s#<key>LSMinimumSystemVersion</key>#<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict><key>LSMinimumSystemVersion</key>#' build_anzu.command
+          ANZU_DIST_DIR="$W/old" ANZU_ARCHS=arm64 ./build_anzu.command >/dev/null 2>&1
+          APP="/Applications/Anzu Editor.app"
+          ver() { plutil -extract CFBundleShortVersionString raw "$APP/Contents/Info.plist"; }
+          shot() { screencapture -x "$W/$1.png" && sips -Z 900 -s format jpeg -s formatOptions 45 "$W/$1.png" --out "$W/$1.jpg" >/dev/null && { set +x; echo "IMG-$1-BEGIN"; base64 -b 200 -i "$W/$1.jpg"; echo "IMG-$1-END"; set -x; }; }
+          ui() { osascript -e "tell application \"System Events\" to tell process \"AnzuEditor\" to $1"; }
+          dump() { ui 'get {title, name of buttons, value of static texts} of windows' || true; }
+          for scenario in restart cancel; do
+            echo "=== $scenario"
+            rm -rf "$APP"; ditto "$W/old/Anzu Editor.app" "$APP"
+            defaults delete jp.anzueditor.mac AnzuLastUpdateCheck_v326 || true
+            open "$APP"; sleep 6; PID=$(pgrep -x AnzuEditor); dump; shot "$scenario-1offer"
+            ui 'click button "更新" of window 1' || true
+            sleep 6; dump; shot "$scenario-2ready"
+            if [ $scenario = restart ]; then
+              ui 'click button "再起動して更新" of window 1' || true
+              sleep 6; echo "RESULT restart: version=$(ver) oldpid=$PID newpid=$(pgrep -x AnzuEditor)"
+              shot restart-3after
+            else
+              ui 'click button "あとで" of window 1'; sleep 1
+              ui 'set frontmost to true'; osascript -e 'tell application "System Events" to keystroke "abc"'; sleep 1
+              ui 'click menu item "アップデートを確認..." of menu 1 of menu bar item 2 of menu bar 1' & sleep 3
+              ui 'click button "再起動して更新" of window 1' & sleep 3; dump; shot cancel-3save
+              ui 'click button "キャンセル" of window 1' || true; sleep 2
+              echo "RESULT cancelled: version=$(ver) oldpid=$PID pid=$(pgrep -x AnzuEditor)"
+              osascript -e 'tell application "Anzu Editor" to quit' & sleep 3; dump
+              ui 'click button "保存しない" of window 1' || true; sleep 4
+              echo "RESULT quit later: version=$(ver) running=$(pgrep -x AnzuEditor || echo none)"
+            fi
+            osascript -e 'tell application "Anzu Editor" to quit' || true; sleep 2; pkill -x AnzuEditor || true
+          done
+          cat "$W/http.log"

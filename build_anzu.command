@@ -3,8 +3,18 @@ set -e
 
 cd "$(dirname "$0")"
 
+VERSION="3.26.0"
+MIN_MACOS="13.0"
+
+# v3.26.0: 配布用ビルド (GitHub Actions が使用)。
+#   ANZU_DIST_DIR=<出力先> ANZU_ARCHS="arm64 x86_64" ./build_anzu.command
+# 指定すると /Applications には触れず、起動中のアプリの終了や旧版の整理、LaunchServices への登録も行わない。
+DIST_DIR="${ANZU_DIST_DIR:-}"
+ARCHS="${ANZU_ARCHS:-$(uname -m)}"
+export MACOSX_DEPLOYMENT_TARGET="$MIN_MACOS"
+
 echo "========================================================"
-echo "  Anzu Editor v3.25.5 ビルド開始 (Liquid Glass & 開発ユーティリティ搭載)"
+echo "  Anzu Editor v${VERSION} ビルド開始 (Liquid Glass & 開発ユーティリティ搭載)"
 echo "========================================================"
 
 BUNDLE_NAME="Anzu Editor"
@@ -15,7 +25,10 @@ LOCAL_NEW_APP="$(pwd)/${BUNDLE_NAME}.app"
 LOCAL_OLD_APP="$(pwd)/AnzuEditor.app"
 APPLICATIONS_OLD_APP="/Applications/AnzuEditor.app"
 
-if [ -w "/Applications" ]; then
+if [ -n "$DIST_DIR" ]; then
+    mkdir -p "$DIST_DIR"
+    OUT_APP="$(cd "$DIST_DIR" && pwd)/${BUNDLE_NAME}.app"
+elif [ -w "/Applications" ]; then
     OUT_APP="/Applications/${BUNDLE_NAME}.app"
 else
     OUT_APP="/tmp/${BUNDLE_NAME}.app"
@@ -41,22 +54,24 @@ quit_app_gracefully() {
     fi
 }
 
-quit_app_gracefully "$EXEC_NAME" "$BUNDLE_NAME"
-rm -rf "$OUT_APP"
+if [ -z "$DIST_DIR" ]; then
+    quit_app_gracefully "$EXEC_NAME" "$BUNDLE_NAME"
 
-# 旧名 (AnzuEditor.app) やローカル重複を自動クリーンアップ
-if [ -d "$LOCAL_OLD_APP" ]; then
-    "$LSREGISTER" -u "$LOCAL_OLD_APP" 2>/dev/null || true
-    rm -rf "$LOCAL_OLD_APP"
+    # 旧名 (AnzuEditor.app) やローカル重複を自動クリーンアップ
+    if [ -d "$LOCAL_OLD_APP" ]; then
+        "$LSREGISTER" -u "$LOCAL_OLD_APP" 2>/dev/null || true
+        rm -rf "$LOCAL_OLD_APP"
+    fi
+    if [ "$OUT_APP" != "$LOCAL_NEW_APP" ] && [ -d "$LOCAL_NEW_APP" ]; then
+        "$LSREGISTER" -u "$LOCAL_NEW_APP" 2>/dev/null || true
+        rm -rf "$LOCAL_NEW_APP"
+    fi
+    if [ -w "/Applications" ] && [ -d "$APPLICATIONS_OLD_APP" ]; then
+        "$LSREGISTER" -u "$APPLICATIONS_OLD_APP" 2>/dev/null || true
+        rm -rf "$APPLICATIONS_OLD_APP"
+    fi
 fi
-if [ "$OUT_APP" != "$LOCAL_NEW_APP" ] && [ -d "$LOCAL_NEW_APP" ]; then
-    "$LSREGISTER" -u "$LOCAL_NEW_APP" 2>/dev/null || true
-    rm -rf "$LOCAL_NEW_APP"
-fi
-if [ -w "/Applications" ] && [ -d "$APPLICATIONS_OLD_APP" ]; then
-    "$LSREGISTER" -u "$APPLICATIONS_OLD_APP" 2>/dev/null || true
-    rm -rf "$APPLICATIONS_OLD_APP"
-fi
+rm -rf "$OUT_APP"
 
 mkdir -p "$MACOS_DIR" "$RES_DIR"
 
@@ -78,7 +93,6 @@ fi
 rm -rf "$ICONSET_DIR" /private/tmp/anzu_icongen /private/tmp/anzu_1024.png 2>/dev/null || true
 
 echo "[2/4] Rust 並列 Grep エンジン (libanzu_grep_core.a) を確認中..."
-RUST_LIB="RustGrepCore/libanzu_grep_core.a"
 CARGO_BIN=""
 if command -v cargo >/dev/null 2>&1; then
     CARGO_BIN="$(command -v cargo)"
@@ -86,41 +100,61 @@ elif [ -x "$HOME/.cargo/bin/cargo" ]; then
     CARGO_BIN="$HOME/.cargo/bin/cargo"
 fi
 
-if [ -n "$CARGO_BIN" ] && [ -f "RustGrepCore/Cargo.toml" ]; then
-    if [ ! -f "$RUST_LIB" ] || [ "RustGrepCore/src/lib.rs" -nt "$RUST_LIB" ] || [ "RustGrepCore/Cargo.toml" -nt "$RUST_LIB" ]; then
-        echo "  -> RustGrepCore をリリースビルド中..."
-        "$CARGO_BIN" build --release --manifest-path RustGrepCore/Cargo.toml
-        cp -f "RustGrepCore/target/release/libanzu_grep_core.a" "$RUST_LIB"
+RUST_LIB="RustGrepCore/libanzu_grep_core.a"
+if [ -n "$DIST_DIR" ]; then
+    # 配布用は CPU ごとにビルドし、次の手順でそれぞれの本体とリンクする
+    for arch in $ARCHS; do
+        "$CARGO_BIN" build --release --manifest-path RustGrepCore/Cargo.toml --target "${arch/arm64/aarch64}-apple-darwin"
+    done
+else
+    if [ -n "$CARGO_BIN" ] && [ -f "RustGrepCore/Cargo.toml" ]; then
+        if [ ! -f "$RUST_LIB" ] || [ "RustGrepCore/src/lib.rs" -nt "$RUST_LIB" ] || [ "RustGrepCore/Cargo.toml" -nt "$RUST_LIB" ]; then
+            echo "  -> RustGrepCore をリリースビルド中..."
+            "$CARGO_BIN" build --release --manifest-path RustGrepCore/Cargo.toml
+            cp -f "RustGrepCore/target/release/libanzu_grep_core.a" "$RUST_LIB"
+        fi
+    fi
+
+    if [ ! -f "$RUST_LIB" ]; then
+        echo "エラー: $RUST_LIB が見つかりません。Rust (cargo) をインストールしてビルドしてください。"
+        exit 1
     fi
 fi
 
-if [ ! -f "$RUST_LIB" ]; then
-    echo "エラー: $RUST_LIB が見つかりません。Rust (cargo) をインストールしてビルドしてください。"
-    exit 1
-fi
-
 echo "[3/4] Anzu Editor ネイティブ本体を最適化コンパイル中 (-Osize -wmo + Rustリンク)..."
-swiftc -swift-version 5 -Osize -whole-module-optimization \
-    -import-objc-header RustGrepCore/anzu_grep_core.h \
-    -Xlinker -dead_strip \
-    Sources/Models.swift \
-    Sources/SearchAndMacro.swift \
-    Sources/EditorViews.swift \
-    Sources/CSVTableView.swift \
-    Sources/SyntaxAndMarkdown.swift \
-    Sources/DevUtilityWindow.swift \
-    Sources/SakuraDialogs.swift \
-    Sources/MainWindowController.swift \
-    Sources/main.swift \
-    "$RUST_LIB" \
-    -framework Cocoa \
-    -framework WebKit \
-    -o "$MACOS_DIR/$EXEC_NAME"
+BIN_DIR="$(mktemp -d)"
+for arch in $ARCHS; do
+    ARCH_RUST_LIB="$RUST_LIB"
+    if [ -n "$DIST_DIR" ]; then
+        ARCH_RUST_LIB="RustGrepCore/target/${arch/arm64/aarch64}-apple-darwin/release/libanzu_grep_core.a"
+    fi
+    swiftc -swift-version 5 -Osize -whole-module-optimization \
+        -target "${arch}-apple-macos${MIN_MACOS}" \
+        -import-objc-header RustGrepCore/anzu_grep_core.h \
+        -Xlinker -dead_strip \
+        Sources/Models.swift \
+        Sources/SearchAndMacro.swift \
+        Sources/EditorViews.swift \
+        Sources/CSVTableView.swift \
+        Sources/SyntaxAndMarkdown.swift \
+        Sources/DevUtilityWindow.swift \
+        Sources/SakuraDialogs.swift \
+        Sources/MainWindowController.swift \
+        Sources/Updater.swift \
+        Sources/UpdateController.swift \
+        Sources/main.swift \
+        "$ARCH_RUST_LIB" \
+        -framework Cocoa \
+        -framework WebKit \
+        -o "$BIN_DIR/$arch"
+done
+lipo -create "$BIN_DIR"/* -output "$MACOS_DIR/$EXEC_NAME"
+rm -rf "$BIN_DIR"
 
 strip -x "$MACOS_DIR/$EXEC_NAME" 2>/dev/null || true
 
 echo "[4/4] パッケージ構成(CSV/TSV・テキスト関連付け対応)と署名を実行中..."
-cat > "$CONTENTS/Info.plist" << 'EOF'
+cat > "$CONTENTS/Info.plist" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -134,13 +168,15 @@ cat > "$CONTENTS/Info.plist" << 'EOF'
     <key>CFBundleDisplayName</key>
     <string>Anzu Editor</string>
     <key>CFBundleVersion</key>
-    <string>3.25.5</string>
+    <string>${VERSION}</string>
     <key>CFBundleShortVersionString</key>
-    <string>3.25.5</string>
+    <string>${VERSION}</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>${MIN_MACOS}</string>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>CFBundleDocumentTypes</key>
@@ -174,10 +210,16 @@ if [ -f "AnzuEditor_Help.html" ]; then
 fi
 codesign --force --deep --sign - "$OUT_APP" 2>/dev/null || true
 touch "$OUT_APP"
+
+if [ -n "$DIST_DIR" ]; then
+    echo "配布用ビルド完了: $OUT_APP (v${VERSION}, ${ARCHS})"
+    exit 0
+fi
+
 "$LSREGISTER" -f "$OUT_APP" 2>/dev/null || true
 
 echo ""
-echo "ビルド完了: $OUT_APP (v3.25.5) を更新しました。"
+echo "ビルド完了: $OUT_APP (v${VERSION}) を更新しました。"
 if [ -z "${NO_OPEN:-}" ]; then
     open "$OUT_APP" 2>/dev/null || true
 fi
