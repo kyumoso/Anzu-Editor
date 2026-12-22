@@ -1350,11 +1350,11 @@ final class LineNumberGutterView: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override func mouseDown(with event: NSEvent) {
-        guard let tv = textView, let lm = tv.layoutManager else { return }
+        guard let tv = textView else { return }
         let pt = convert(event.locationInWindow, from: nil)
         let visibleOriginY = tv.enclosingScrollView?.contentView.bounds.origin.y ?? 0
         let textY = pt.y - tv.textContainerInset.height + visibleOriginY
-        let lineH = lm.defaultLineHeight(for: tv.font ?? NSFont.monospacedSystemFont(ofSize: 13, weight: .regular))
+        let lineH = tv.editorLineHeight
         let clickedLine = max(1, Int(floor(max(0, textY) / max(1, lineH))) + 1)
         onToggleBookmarkAtLine?(clickedLine)
     }
@@ -1379,7 +1379,7 @@ final class LineNumberGutterView: NSView {
         let nsString = tv.string as NSString
         let currentLineIndex = tv.currentCursorLineAndColumn().line
 
-        let gutterPt = max(9.0, min(32.0, (tv.font?.pointSize ?? 13.0) * 0.84))
+        let gutterPt = max(9.0, min(32.0, tv.editorFont.pointSize * 0.84))
         let normalAttrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedDigitSystemFont(ofSize: gutterPt, weight: .regular),
             .foregroundColor: spec.fg.nsColor
@@ -1443,7 +1443,7 @@ final class LineNumberGutterView: NSView {
         if nsString.length == 0 {
             let label = "1" as NSString
             let sz = label.size(withAttributes: activeAttrs)
-            label.draw(at: NSPoint(x: bounds.width - sz.width - 5, y: tv.textContainerInset.height), withAttributes: activeAttrs)
+            label.draw(at: NSPoint(x: bounds.width - sz.width - 5, y: tv.textContainerInset.height + (tv.editorLineHeight - sz.height) * 0.5), withAttributes: activeAttrs)
         }
     }
 }
@@ -1779,8 +1779,80 @@ enum EditorContextAction: Int {
 }
 
 // MARK: - AnzuTextView
+/// v3.25.5: 行の高さとベースラインを、行の内容によらず一定にするレイアウトマネージャー。
+/// 標準では、日本語など代替フォントの文字が入った行だけ高くなり、入力した瞬間に行番号や [EOF] が下へずれていた。
+final class FixedLineLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
+    private(set) var baseFont = NSFont.monospacedSystemFont(ofSize: 13.0, weight: .regular)
+    private(set) var fixedLineHeight: CGFloat = 0
+    private var fixedBaseline: CGFloat = 0
+
+    override init() {
+        super.init()
+        delegate = self
+        updateMetrics()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func setBaseFont(_ font: NSFont) {
+        guard font != baseFont else { return }
+        baseFont = font
+        updateMetrics()
+        if let storage = textStorage, storage.length > 0 {
+            invalidateLayout(forCharacterRange: NSRange(location: 0, length: storage.length), actualCharacterRange: nil)
+        }
+    }
+
+    private func updateMetrics() {
+        // 日本語の代替フォントも収まる高さにし、文字は基準フォントの上下中央に置く
+        let sample = "あ" as CFString
+        let fallback = CTFontCreateForString(baseFont as CTFont, sample, CFRange(location: 0, length: CFStringGetLength(sample))) as NSFont
+        fixedLineHeight = ceil(max(defaultLineHeight(for: baseFont), defaultLineHeight(for: fallback)))
+        let glyphHeight = baseFont.ascender - baseFont.descender
+        fixedBaseline = round((fixedLineHeight - glyphHeight) * 0.5 + baseFont.ascender)
+    }
+
+    func layoutManager(_ layoutManager: NSLayoutManager,
+                       shouldSetLineFragmentRect lineFragmentRect: UnsafeMutablePointer<NSRect>,
+                       lineFragmentUsedRect: UnsafeMutablePointer<NSRect>,
+                       baselineOffset: UnsafeMutablePointer<CGFloat>,
+                       in textContainer: NSTextContainer,
+                       forGlyphRange glyphRange: NSRange) -> Bool {
+        lineFragmentRect.pointee.size.height = fixedLineHeight
+        lineFragmentUsedRect.pointee.size.height = fixedLineHeight
+        baselineOffset.pointee = fixedBaseline
+        return true
+    }
+
+    /// 空の文書や末尾の改行の後ろの行には上の delegate が呼ばれないため、ここで高さをそろえる
+    override func setExtraLineFragmentRect(_ fragmentRect: NSRect, usedRect: NSRect, textContainer container: NSTextContainer) {
+        var frag = fragmentRect
+        var used = usedRect
+        if frag.height > 0 {
+            frag.size.height = fixedLineHeight
+            used.size.height = fixedLineHeight
+        }
+        super.setExtraLineFragmentRect(frag, usedRect: used, textContainer: container)
+    }
+}
+
 final class AnzuTextView: NSTextView {
     weak var activeTab: DocumentTab?
+    /// 設定で選ばれているフォント。NSTextView.font は先頭の文字のフォントを返すため、
+    /// 日本語で始まる文書では代替フォントになることがあり、幅や高さの基準には使えない
+    private(set) var editorFont = NSFont.monospacedSystemFont(ofSize: 13.0, weight: .regular)
+
+    func applyEditorFont(_ newFont: NSFont) {
+        editorFont = newFont
+        (layoutManager as? FixedLineLayoutManager)?.setBaseFont(newFont)
+        font = newFont
+    }
+
+    var editorLineHeight: CGFloat {
+        if let lm = layoutManager as? FixedLineLayoutManager { return lm.fixedLineHeight }
+        return layoutManager?.defaultLineHeight(for: editorFont) ?? 19
+    }
+
     var boxModeEnabled: Bool = false { didSet { if !boxModeEnabled { boxSelection = nil; boxCursor = nil }; needsDisplay = true } }
     var boxSelection: BoxSelection? { didSet { needsDisplay = true } }
     private var boxAnchor: (line: Int, col: Int)?
@@ -1945,13 +2017,13 @@ final class AnzuTextView: NSTextView {
     }
 
     func unitCharWidth() -> CGFloat {
-        let f = self.font ?? NSFont.monospacedSystemFont(ofSize: 13.0, weight: .regular)
+        let f = editorFont
         let sz = ("0" as NSString).size(withAttributes: [.font: f])
         return max(sz.width, 4.5)
     }
 
     func fullWidthUnit() -> CGFloat {
-        let f = self.font ?? NSFont.monospacedSystemFont(ofSize: 13.0, weight: .regular)
+        let f = editorFont
         let sz = ("あ" as NSString).size(withAttributes: [.font: f])
         return max(sz.width, unitCharWidth() * 1.8)
     }
@@ -2023,7 +2095,7 @@ final class AnzuTextView: NSTextView {
                 let bRect = lm.boundingRect(forGlyphRange: glyphRange, in: tc)
                 absoluteTextX = textContainerInset.width + NSMaxX(bRect)
             } else {
-                let f = self.font ?? NSFont.monospacedSystemFont(ofSize: 13.0, weight: .regular)
+                let f = editorFont
                 let pref = (lineStr as NSString).substring(to: min(utf16Offset, (lineStr as NSString).length))
                 absoluteTextX = padLeft + (pref as NSString).size(withAttributes: [.font: f]).width
             }
@@ -2175,7 +2247,7 @@ final class AnzuTextView: NSTextView {
         let containerPt = NSPoint(x: max(0, point.x - textOriginLeftX()),
                                   y: max(0, point.y - textContainerInset.height))
         let nsStr = string as NSString
-        let lineH = lm.defaultLineHeight(for: self.font ?? NSFont.monospacedSystemFont(ofSize: 13.0, weight: .regular))
+        let lineH = editorLineHeight
 
         var foundLine = max(0, min(lines.count - 1, Int(floor(containerPt.y / max(1, lineH)))))
         if nsStr.length > 0 {
@@ -2202,7 +2274,7 @@ final class AnzuTextView: NSTextView {
 
         // Walk characters on foundLine using actual rendered widths so cursor snaps to real character edges
         let lineStr = lines[foundLine]
-        let f = self.font ?? NSFont.monospacedSystemFont(ofSize: 13.0, weight: .regular)
+        let f = editorFont
         var accX: CGFloat = 0
         var accCol: Int = 0
         for ch in lineStr {
@@ -3072,7 +3144,7 @@ final class AnzuTextView: NSTextView {
 
         let curSpec = prefs.spec(for: .cursorLine)
         if curSpec.visible {
-            var lineRect = NSRect(x: 0, y: textContainerInset.height, width: bounds.width, height: 19)
+            var lineRect = NSRect(x: 0, y: textContainerInset.height, width: bounds.width, height: editorLineHeight)
             if nsStr.length > 0 {
                 let starts = lineStartOffsets()
                 let curLineZero = max(0, min(starts.count - 1, currentCursorLineAndColumn().line - 1))
@@ -3119,7 +3191,7 @@ final class AnzuTextView: NSTextView {
         if let box = boxSelection?.normalized {
             let lines = string.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
             let starts = lineStartOffsets()
-            let lineH = lm.defaultLineHeight(for: self.font ?? NSFont.monospacedSystemFont(ofSize: 13.0, weight: .regular))
+            let lineH = editorLineHeight
             let fillCol = NSColor(srgbRed: 0.20, green: 0.54, blue: 0.96, alpha: 0.25)
             let borderCol = NSColor(srgbRed: 0.16, green: 0.46, blue: 0.90, alpha: 0.90)
             let caretCol = NSColor(srgbRed: 0.92, green: 0.36, blue: 0.08, alpha: 0.95)
@@ -3202,7 +3274,7 @@ final class AnzuTextView: NSTextView {
         let prefs = PreferencesManager.shared.prefs
         guard let lm = layoutManager, let tc = textContainer else { return }
         let nsStr = string as NSString
-        let ptSize = max(8.0, (self.font?.pointSize ?? 13.0) * 0.84)
+        let ptSize = max(8.0, editorFont.pointSize * 0.84)
 
         let fwSpec = prefs.spec(for: .fullSpace)
         let hwSpec = prefs.spec(for: .halfSpace)
@@ -3213,6 +3285,14 @@ final class AnzuTextView: NSTextView {
         let hwAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedSystemFont(ofSize: ptSize, weight: .regular), .foregroundColor: hwSpec.fg.nsColor]
         let tabAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedSystemFont(ofSize: ptSize, weight: .regular), .foregroundColor: tabSpec.fg.nsColor]
         let nlAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedSystemFont(ofSize: ptSize, weight: nlSpec.bold ? .bold : .regular), .foregroundColor: nlSpec.fg.nsColor]
+
+        // 記号は本文より小さいフォントで描くため、行の上下中央にそろえる
+        func markY(_ mark: String, _ attrs: [NSAttributedString.Key: Any]) -> CGFloat {
+            return max(0, (editorLineHeight - (mark as NSString).size(withAttributes: attrs).height) * 0.5)
+        }
+        let hwY = markY("･", hwAttrs)
+        let tabY = markY("→", tabAttrs)
+        let nlY = markY("↓", nlAttrs)
 
         if nsStr.length > 0 {
             let glyphRange = lm.glyphRange(forBoundingRect: dirtyRect, in: tc)
@@ -3240,23 +3320,23 @@ final class AnzuTextView: NSTextView {
                     path.lineWidth = 1.0
                     path.stroke()
                 } else if u == 0x0020 && hwSpec.visible {
-                    ("･" as NSString).draw(at: NSPoint(x: pt.x, y: pt.y + 1), withAttributes: hwAttrs)
+                    ("･" as NSString).draw(at: NSPoint(x: pt.x, y: pt.y + hwY), withAttributes: hwAttrs)
                 } else if u == 0x0009 && tabSpec.visible {
-                    ("→" as NSString).draw(at: NSPoint(x: pt.x + 1, y: pt.y + 1), withAttributes: tabAttrs)
+                    ("→" as NSString).draw(at: NSPoint(x: pt.x + 1, y: pt.y + tabY), withAttributes: tabAttrs)
                 } else if u == 0x000D && nlSpec.visible {
                     if idx + 1 < nsStr.length && nsStr.character(at: idx + 1) == 0x000A {
-                        ("↵" as NSString).draw(at: NSPoint(x: pt.x + 1, y: pt.y), withAttributes: nlAttrs)
+                        ("↵" as NSString).draw(at: NSPoint(x: pt.x + 1, y: pt.y + nlY), withAttributes: nlAttrs)
                         idx += 1
                     }
                 } else if u == 0x000A && nlSpec.visible {
-                    ("↓" as NSString).draw(at: NSPoint(x: pt.x + 1, y: pt.y), withAttributes: nlAttrs)
+                    ("↓" as NSString).draw(at: NSPoint(x: pt.x + 1, y: pt.y + nlY), withAttributes: nlAttrs)
                 }
                 idx += 1
             }
         }
 
         if eofSpec.visible {
-            let curFontPt = self.font?.pointSize ?? 13.0
+            let curFontPt = editorFont.pointSize
             let eofPt = max(8.5, curFontPt * 0.76)
             let eofFont = NSFont.monospacedSystemFont(ofSize: eofPt, weight: eofSpec.bold ? .bold : .medium)
             let eofAttrs: [NSAttributedString.Key: Any] = [
@@ -3269,7 +3349,7 @@ final class AnzuTextView: NSTextView {
             let gap = max(4.0, curFontPt * 0.22)
 
             if nsStr.length == 0 {
-                let lineH = lm.defaultLineHeight(for: self.font ?? eofFont)
+                let lineH = editorLineHeight
                 let yOff = textContainerInset.height + max(0, (lineH - badgeSize.height) * 0.5)
                 ("[EOF]" as NSString).draw(at: NSPoint(x: leftStart, y: yOff), withAttributes: eofAttrs)
             } else {
