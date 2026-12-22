@@ -401,7 +401,7 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
         sharedTextStorage = NSTextStorage()
 
         // Top (Primary) Layout Manager & Container
-        let topLM = NSLayoutManager()
+        let topLM = FixedLineLayoutManager()
         sharedTextStorage.addLayoutManager(topLM)
         let topContainer = NSTextContainer(containerSize: NSSize(width: 800, height: CGFloat.greatestFiniteMagnitude))
         topContainer.lineFragmentPadding = 2.0
@@ -425,7 +425,7 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
         NotificationCenter.default.addObserver(self, selector: #selector(editorDidScroll), name: NSView.boundsDidChangeNotification, object: editorScroll.contentView)
 
         // Bottom (Split) Layout Manager & Container sharing exact same NSTextStorage!
-        let botLM = NSLayoutManager()
+        let botLM = FixedLineLayoutManager()
         sharedTextStorage.addLayoutManager(botLM)
         let botContainer = NSTextContainer(containerSize: NSSize(width: 800, height: CGFloat.greatestFiniteMagnitude))
         botContainer.lineFragmentPadding = 2.0
@@ -925,7 +925,7 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
         let tabW = max(2, prefs.profile(for: tab.fileURL)?.tabWidth ?? 4)
 
         for tv in [textView!, splitTextView!] {
-            tv.font = font
+            tv.applyEditorFont(font)
             tv.activeTab = tab
             let ps = NSMutableParagraphStyle()
             ps.tabStops = []
@@ -2356,7 +2356,7 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
         let font = NSFont(name: prefs.fontName, size: sz) ?? NSFont.monospacedSystemFont(ofSize: sz, weight: .regular)
         let tabW = max(2, prefs.profile(for: activeTab.fileURL)?.tabWidth ?? 4)
         for tv in [textView!, splitTextView!] {
-            tv.font = font
+            tv.applyEditorFont(font)
             let ps = NSMutableParagraphStyle()
             ps.tabStops = []
             ps.defaultTabInterval = CGFloat(tabW) * tv.unitCharWidth()
