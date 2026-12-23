@@ -66,8 +66,14 @@ struct SearchConfiguration {
     var grepIncludeSubfolders: Bool = true
     var grepEncoding: TextEncodingOption = .autoDetect
     var grepOutputStyle: GrepOutputStyle = .matchingLines
+    var grepContextLines: Int = 0
     var grepBackupOnReplace: Bool = true
     var grepSkipBinary: Bool = true
+
+    /// 実際に使う前後の行数。「該当行」以外の出力では前後の行を表示しない
+    var effectiveGrepContextLines: Int {
+        return grepOutputStyle == .matchingLines ? max(0, grepContextLines) : 0
+    }
 }
 
 final class SearchState {
@@ -76,6 +82,7 @@ final class SearchState {
     private init() {
         config.grepExcludeDirs = PreferencesManager.shared.prefs.grepExcludeDirs
         config.grepSkipBinary = PreferencesManager.shared.grepSkipBinary
+        config.grepContextLines = PreferencesManager.shared.grepContextLines
     }
 }
 
@@ -393,11 +400,102 @@ enum SearchEngine {
         report.append("  フォルダ   \(folderURL.path)")
         report.append("  対象       \(config.grepFileMask)  (サブフォルダ: \(config.grepIncludeSubfolders ? "ON" : "OFF"))")
         report.append("  検索方式   \(config.matchMode.title) / 英大小区別:\(config.caseSensitive ? "ON" : "OFF") / 文字コード:\(config.grepEncoding.rawValue)")
+        if !doReplace && config.effectiveGrepContextLines > 0 {
+            report.append("  前後の行   \(config.effectiveGrepContextLines) 行ずつ表示 (「:」が一致した行、「-」が前後の行)")
+        }
         report.append("  エンジン   \(engineLabel)")
         report.append("  バイナリ   \(binPolicy)")
         report.append("  ※行をダブルクリック (または F12) で該当ファイルの指定行へジャンプ")
         report.append("■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■□\n\n")
         return report.joined(separator: "\n")
+    }
+
+    /// 前後の行を表示するときの、ファイル内の一致行 (行番号は 0 始まり、位置は UTF-16 単位)
+    struct GrepContextHit {
+        let lineIndex: Int
+        let column: Int
+        let firstMatchLocation: Int
+    }
+
+    /// 一致行と前後 `context` 行を、近いものどうしをまとめたブロックにして返す。
+    /// 出力の形は Rust 側の `format_context_groups` と必ず同じにすること。
+    static func formatGrepContext(path: String, encodingLabel: String, lines: [String], hits: [GrepContextHit], context: Int) -> [String] {
+        // 改行で終わるファイルの、最後の改行より後ろの空文字列は行として表示しない
+        let lineCount = lines.last?.isEmpty == true ? lines.count - 1 : lines.count
+        func lastShown(_ hit: GrepContextHit) -> Int {
+            return max(hit.lineIndex, min(hit.lineIndex + context, lineCount - 1))
+        }
+
+        var out: [String] = []
+        var i = 0
+        while i < hits.count {
+            let start = max(0, hits[i].lineIndex - context)
+            var end = lastShown(hits[i])
+            var next = i + 1
+            // 範囲が重なるか隣り合う一致は 1 つのブロックにまとめる
+            while next < hits.count && hits[next].lineIndex - context <= end + 1 {
+                end = lastShown(hits[next])
+                next += 1
+            }
+
+            out.append("\(path)(\(hits[i].lineIndex + 1),\(hits[i].column))  [\(encodingLabel)]")
+            var h = i
+            for idx in start...end {
+                let isHit = h < next && hits[h].lineIndex == idx
+                let shown = GrepBinaryClassifier.formatDisplayLine(lines[idx], firstMatchLocation: isHit ? hits[h].firstMatchLocation : 0)
+                if isHit { h += 1 }
+                // エディタが改行とみなす文字が残っていると、ブロックの行が途中で割れてしまう
+                let safe = String(String.UnicodeScalarView(shown.unicodeScalars.map { grepLineBreakScalars.contains($0) ? " " : $0 }))
+                let number = String(idx + 1)
+                let padding = String(repeating: " ", count: max(0, 7 - number.count))
+                out.append("\(padding)\(number)\(isHit ? ":" : "-")  \(safe)")
+            }
+            out.append("")
+            i = next
+        }
+        return out
+    }
+
+    private static let grepLineBreakScalars: Set<Unicode.Scalar> = ["\r", "\u{85}", "\u{2028}", "\u{2029}"]
+
+    // v3.25.2: パスに「(」や「:」を含むファイル (例: 資料 (1).txt) でもジャンプできるよう、
+    // 行末側の「(行,桁)  [」を手がかりにパスを切り出す
+    private static let grepJumpRx1 = try? NSRegularExpression(pattern: "^(/.+?)\\((\\d+),\\d+\\)(?:  \\[|$)")
+    private static let grepJumpRx2 = try? NSRegularExpression(pattern: "^(/[^:]+):(\\d+):")
+    private static let grepContextLineRx = try? NSRegularExpression(pattern: "^ *(\\d+)[:-]  ")
+
+    /// Grep 結果の `location` を含む行が指すファイルと行番号の候補を、優先順に返す。
+    /// 前後の行を表示したブロックの中では、上にある見出しのパスと、その行自身の行番号を使う。
+    static func grepJumpTargets(in text: NSString, at location: Int, isGrepResult: Bool) -> [(path: String, line: Int)] {
+        guard text.length > 0 else { return [] }
+
+        func line(at loc: Int) -> (text: String, start: Int) {
+            let r = text.lineRange(for: NSRange(location: loc, length: 0))
+            return (text.substring(with: r).trimmingCharacters(in: .newlines), r.location)
+        }
+        func firstMatch(_ rx: NSRegularExpression?, _ s: String) -> NSTextCheckingResult? {
+            return rx?.firstMatch(in: s, range: NSRange(location: 0, length: (s as NSString).length))
+        }
+        func targets(of s: String) -> [(path: String, line: Int)] {
+            return [grepJumpRx1, grepJumpRx2].compactMap { rx in
+                guard let m = firstMatch(rx, s) else { return nil }
+                let ns = s as NSString
+                return (ns.substring(with: m.range(at: 1)), Int(ns.substring(with: m.range(at: 2))) ?? 1)
+            }
+        }
+
+        var cur = line(at: max(0, min(location, text.length - 1)))
+        guard isGrepResult, let m = firstMatch(grepContextLineRx, cur.text),
+              let lineNumber = Int((cur.text as NSString).substring(with: m.range(at: 1))) else {
+            return targets(of: cur.text)
+        }
+        while cur.start > 0 {
+            cur = line(at: cur.start - 1)
+            if firstMatch(grepContextLineRx, cur.text) == nil {
+                return targets(of: cur.text).map { ($0.path, lineNumber) }
+            }
+        }
+        return []
     }
 
     /// v3.25.2: Rust エンジンが扱えない正規表現 (先読み・後読み・後方参照など) は Swift エンジンで実行する。
@@ -493,7 +591,8 @@ enum SearchEngine {
                                 forced_encoding: forcedEnc,
                                 output_style: outStyle,
                                 skip_binary: config.grepSkipBinary,
-                                max_file_size_bytes: maxSize
+                                max_file_size_bytes: maxSize,
+                                context_lines: UInt32(clamping: config.effectiveGrepContextLines)
                             )
                             _ = anzu_grep_run_streaming(&cCfg, token.rustToken, cCallback, boxPtr)
                         }
@@ -780,6 +879,8 @@ enum SearchEngine {
 
                     let lines = decoded.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
                     var fileHit = false
+                    let contextLines = config.effectiveGrepContextLines
+                    var contextHits: [GrepContextHit] = []
                     for (lineIdx, line) in lines.enumerated() {
                         if (lineIdx & 2047) == 2047 && token.isCancelled { break }
                         let matches = allMatches(in: line, config: config)
@@ -791,6 +892,8 @@ enum SearchEngine {
                             let trimmedSnippet = line.trimmingCharacters(in: .whitespaces)
                             latestHitPreview = "\(rel)(\(lineIdx + 1)): \(String(trimmedSnippet.prefix(80)))"
                             switch config.grepOutputStyle {
+                            case .matchingLines where contextLines > 0:
+                                contextHits.append(GrepContextHit(lineIndex: lineIdx, column: colPos, firstMatchLocation: matches[0].location))
                             case .matchingLines:
                                 let safeDisp = GrepBinaryClassifier.formatDisplayLine(line, firstMatchLocation: matches[0].location)
                                 pendingLines.append("\(fileURL.path)(\(lineIdx + 1),\(colPos))  [\(detectedEnc.rawValue)]: \(safeDisp)")
@@ -803,6 +906,15 @@ enum SearchEngine {
                                 break
                             }
                         }
+                    }
+                    if !contextHits.isEmpty {
+                        pendingLines.append(contentsOf: formatGrepContext(
+                            path: fileURL.path,
+                            encodingLabel: detectedEnc.rawValue,
+                            lines: lines,
+                            hits: contextHits,
+                            context: contextLines
+                        ))
                     }
                     if fileHit {
                         matchedFiles += 1
