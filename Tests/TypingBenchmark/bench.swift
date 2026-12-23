@@ -124,11 +124,10 @@ final class TypingBenchmark {
 
     func run() {
         log("開始: \(ProcessInfo.processInfo.arguments)")
-        var cases = Array(ProcessInfo.processInfo.arguments.dropFirst())
+        let cases = Array(ProcessInfo.processInfo.arguments.dropFirst())
         #if CHECK
         if cases == ["check"] { check() }
         #endif
-        if cases.isEmpty { cases = ["1:txt", "5:txt", "5:log", "5:csv"] }
         guard let wc = AppDelegate.shared?.windowControllers.first else { log("no window"); exit(1) }
         PreferencesManager.shared.autoOpenCSVViewer = false
         settle(1)
@@ -220,7 +219,6 @@ final class BenchDelegateHook {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { TypingBenchmark().run() }
     }
 }
-atexit { FileHandle.standardError.write((Thread.callStackSymbols.joined(separator: "\n") + "\n").data(using: .utf8)!) }
 BenchDelegateHook.start()
 let app = NSApplication.shared
 let delegate = AppDelegate()

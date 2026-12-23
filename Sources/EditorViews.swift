@@ -2183,7 +2183,6 @@ final class AnzuTextView: NSTextView {
     private func lineAndVisualCol(at point: NSPoint) -> (line: Int, col: Int) {
         let hw = unitCharWidth()
         let lines = currentLines()
-        let starts = lines.starts
         guard let lm = layoutManager, let tc = textContainer else { return (0, 0) }
         let containerPt = NSPoint(x: max(0, point.x - textOriginLeftX()),
                                   y: max(0, point.y - textContainerInset.height))

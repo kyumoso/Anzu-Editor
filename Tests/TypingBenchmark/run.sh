@@ -2,6 +2,7 @@
 # 使い方: Tests/TypingBenchmark/run.sh [5:txt 20:log ...]   (PROFILE=1 で処理ごとの内訳も出す)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+[ $# -gt 0 ] || set -- 1:txt 5:txt 5:log 5:csv
 WORK="$(mktemp -d)"
 SRC="${SRC:-Sources}"
 cp -R "$SRC" "$WORK/Sources"
@@ -22,7 +23,7 @@ size_t bench_count_lf(const unsigned short *p, size_t n);' >> "$WORK/h.h"; HDR="
     FLAGS+=(-D PROFILE); LIBS=("$WORK/libbenchrs.dylib")
 fi
 cargo build --release --manifest-path RustGrepCore/Cargo.toml
-swiftc -swift-version 5 -Osize -whole-module-optimization -import-objc-header "$HDR" ${FLAGS[@]+"${FLAGS[@]}"} \
+swiftc -swift-version 5 -Osize -whole-module-optimization -target "$(uname -m)-apple-macos13.0" -import-objc-header "$HDR" ${FLAGS[@]+"${FLAGS[@]}"} \
     "$WORK"/Sources/*.swift RustGrepCore/target/release/libanzu_grep_core.a ${LIBS[@]+"${LIBS[@]}"} \
     -framework Cocoa -framework WebKit -o "$WORK/typing_benchmark"
 "$WORK/typing_benchmark" "$@" || {
