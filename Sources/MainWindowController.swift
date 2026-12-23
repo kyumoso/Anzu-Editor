@@ -899,6 +899,8 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
 
     /// v3.27.0: 前回のタブを並べる。新しく作ったウィンドウに対して 1 回だけ呼ぶ
     func restoreTabs(_ restored: [DocumentTab], activeIndex: Int) {
+        // 最初から置いてある空のタブを、閉じるアニメーションなしで取り除く
+        tabBar.reload(tabs: [], activeIndex: 0, animated: false)
         tabs = restored
         selectTab(at: activeIndex)
         for (index, tab) in tabs.enumerated() where tab.isTailFollowEnabled {
