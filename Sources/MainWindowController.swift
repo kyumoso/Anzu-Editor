@@ -376,8 +376,9 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
             self.updateStatusBar(line: line, col: col + 1, selCount: sel, hexInfo: hexInfo)
         }
 
-        tv.onDoubleClickLine = { [weak self] lineText in
-            self?.handleGrepJumpIfApplicable(lineText)
+        tv.onDoubleClickLine = { [weak self, weak tv] in
+            guard let tv = tv else { return }
+            self?.handleGrepJumpIfApplicable(in: tv)
         }
         tv.onTextModified = { [weak self] in
             self?.syncEditorToActiveTab()
@@ -755,14 +756,8 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
         case 11: openGrepPanelAction()
         case 12:
             let ed = currentEditor
-            let ns = ed.string as NSString
-            if ns.length > 0 {
-                let lr = ns.lineRange(for: NSRange(location: min(ed.selectedRange().location, max(0, ns.length - 1)), length: 0))
-                if activeTab.isGrepResult {
-                    handleGrepJumpIfApplicable(ns.substring(with: lr))
-                } else {
-                    openJumpToLineDialogAction()
-                }
+            if activeTab.isGrepResult && !ed.string.isEmpty {
+                handleGrepJumpIfApplicable(in: ed)
             } else {
                 openJumpToLineDialogAction()
             }
@@ -2003,29 +1998,14 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
         }
     }
 
-    // v3.25.2: パスに「(」や「:」を含むファイル (例: 資料 (1).txt) でもジャンプできるよう、
-    // 行末側の「(行,桁)  [」を手がかりにパスを切り出す
-    private static let grepJumpRx1 = try? NSRegularExpression(pattern: "^(/.+?)\\((\\d+),\\d+\\)(?:  \\[|$)")
-    private static let grepJumpRx2 = try? NSRegularExpression(pattern: "^(/[^:]+):(\\d+):")
-
-    private func handleGrepJumpIfApplicable(_ lineText: String) {
-        let ns = lineText as NSString
-        if let rx1 = Self.grepJumpRx1,
-           let m = rx1.firstMatch(in: lineText, range: NSRange(location: 0, length: ns.length)) {
-            let path = ns.substring(with: m.range(at: 1))
-            let ln = Int(ns.substring(with: m.range(at: 2))) ?? 1
-            if FileManager.default.fileExists(atPath: path) {
-                openFile(url: URL(fileURLWithPath: path), jumpLine: ln)
-                return
-            }
-        }
-        if let rx2 = Self.grepJumpRx2,
-           let m = rx2.firstMatch(in: lineText, range: NSRange(location: 0, length: ns.length)) {
-            let path = ns.substring(with: m.range(at: 1))
-            let ln = Int(ns.substring(with: m.range(at: 2))) ?? 1
-            if FileManager.default.fileExists(atPath: path) {
-                openFile(url: URL(fileURLWithPath: path), jumpLine: ln)
-            }
+    private func handleGrepJumpIfApplicable(in editor: NSTextView) {
+        let targets = SearchEngine.grepJumpTargets(
+            in: editor.string as NSString,
+            at: editor.selectedRange().location,
+            isGrepResult: activeTab.isGrepResult
+        )
+        if let t = targets.first(where: { FileManager.default.fileExists(atPath: $0.path) }) {
+            openFile(url: URL(fileURLWithPath: t.path), jumpLine: t.line)
         }
     }
 
