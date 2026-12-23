@@ -1,3 +1,4 @@
+setvbuf(stdout, nil, _IONBF, 0)
 func all<T: NSView>(_ t: T.Type, _ v: NSView) -> [T] { (v as? T).map { [$0] } ?? [] + v.subviews.flatMap { all(t, $0) } }
 var fails = 0
 func check(_ n: String, _ ok: Bool, _ info: String = "") { print(ok ? "ok   \(n)" : "FAIL \(n)", info); if !ok { fails += 1 } }
@@ -11,7 +12,8 @@ func shot(_ name: String, _ w: NSWindow) {
         v.cacheDisplay(in: v.bounds, to: rep); try? rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: p)); print("fallback", name)
     }
 }
-app.finishLaunching(); pump(1)
+func runChecks() {
+print("windows", delegate.windowControllers.count)
 let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString); try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 let f = dir.appendingPathComponent("設定メモ.txt")
 var src = (1...60).map { "\($0)行目: サーバー設定の説明 port=\(8000 + $0)" }
@@ -66,3 +68,6 @@ wc.activeTab.markSaved(); pump(1)
 for w in delegate.windowControllers { for t in w.tabs { t.markSaved() }; w.window?.close() }
 pump(0.5); check("本体を閉じると差分も閉じる", !dw.isVisible)
 print("fails", fails); exit(fails == 0 ? 0 : 1)
+}
+DispatchQueue.main.asyncAfter(deadline: .now() + 2) { runChecks() }
+app.run()
