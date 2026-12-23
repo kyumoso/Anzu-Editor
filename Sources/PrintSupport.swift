@@ -41,16 +41,20 @@ final class TextPrintLayout {
         self.title = title
         source = text as NSString
 
-        let font = NSFont(name: settings.fontName, size: settings.fontSize)
+        let baseFont = NSFont(name: settings.fontName, size: settings.fontSize)
             ?? NSFont.monospacedSystemFont(ofSize: settings.fontSize, weight: .regular)
+        // 等幅フォントにない漢字を、OS の言語設定にかかわらず日本語の字形で出す。
+        // 言語属性 (kCTLanguageAttributeName) でも指定できるが、大きなファイルで数倍遅くなる
+        let japanese = NSFontDescriptor(name: "HiraginoSans-W3", size: settings.fontSize)
+        let font = NSFont(descriptor: baseFont.fontDescriptor.addingAttributes([.cascadeList: [japanese]]),
+                          size: settings.fontSize) ?? baseFont
         let digitWidth = ("0" as NSString).size(withAttributes: [.font: font]).width
         textAttributes = [
             .font: font,
             Self.colorKey: NSColor.black.cgColor,
-            Self.languageKey: "ja",
             Self.paragraphKey: Self.paragraphStyle(tabInterval: CGFloat(max(1, settings.tabWidth)) * digitWidth)
         ]
-        labelAttributes = [.font: font, Self.colorKey: CGColor(gray: 0.45, alpha: 1), Self.languageKey: "ja"]
+        labelAttributes = [.font: font, Self.colorKey: CGColor(gray: 0.45, alpha: 1)]
         ascent = font.ascender
         rowHeight = ceil((font.ascender - font.descender) * 1.15)
         rowsPerPage = max(1, Int((settings.pageSize.height - Self.headerHeight) / rowHeight))
@@ -162,8 +166,6 @@ final class TextPrintLayout {
     }
 
     private static let colorKey = NSAttributedString.Key(kCTForegroundColorAttributeName as String)
-    /// 等幅フォントにない漢字を、OS の言語設定にかかわらず日本語の字形で出すための指定
-    private static let languageKey = NSAttributedString.Key(kCTLanguageAttributeName as String)
     private static let paragraphKey = NSAttributedString.Key(kCTParagraphStyleAttributeName as String)
 
     private static func paragraphStyle(tabInterval: CGFloat) -> CTParagraphStyle {
