@@ -32,6 +32,9 @@ jobs:
           cargo test --manifest-path RustGrepCore/Cargo.toml
           swiftc -swift-version 5 Sources/Updater.swift Tests/UpdaterTests/main.swift -o "$RUNNER_TEMP/updater_tests"
           "$RUNNER_TEMP/updater_tests" "dist/Anzu Editor.app"
+          swiftc -swift-version 5 Sources/PrintSupport.swift Tests/PrintTests/main.swift -o "$RUNNER_TEMP/print_tests"
+          "$RUNNER_TEMP/print_tests" "$RUNNER_TEMP/print_sample.pdf"
+          echo "PDFBEGIN"; base64 -b 1000 -i "$RUNNER_TEMP/print_sample.pdf"; echo "PDFEND"  # 一時的な確認用。マージ前に消す
 
       - name: 起動確認
         run: |
