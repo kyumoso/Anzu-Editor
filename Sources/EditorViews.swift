@@ -1877,7 +1877,7 @@ final class AnzuTextView: NSTextView {
     }
 
     var onCursorMoved: ((Int, Int, Int, String, CGFloat) -> Void)?
-    var onDoubleClickLine: ((String) -> Void)?
+    var onDoubleClickLine: (() -> Void)?
     var onTextModified: (() -> Void)?
     var onFunctionKeyPressed: ((Int, NSEvent.ModifierFlags) -> Void)?
     var onZoomStep: ((CGFloat) -> Void)?
@@ -2348,13 +2348,7 @@ final class AnzuTextView: NSTextView {
             }
             boxSelection = nil; boxAnchor = nil; boxCursor = nil
             super.mouseDown(with: event)
-            let nsStr = string as NSString
-            let loc = min(selectedRange().location, nsStr.length)
-            if nsStr.length > 0 {
-                let lr = nsStr.lineRange(for: NSRange(location: min(loc, max(0, nsStr.length - 1)), length: 0))
-                let lineText = nsStr.substring(with: lr).trimmingCharacters(in: .newlines)
-                onDoubleClickLine?(lineText)
-            }
+            onDoubleClickLine?()
             return
         }
 

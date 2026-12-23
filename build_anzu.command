@@ -3,7 +3,7 @@ set -e
 
 cd "$(dirname "$0")"
 
-VERSION="3.26.0"
+VERSION="3.27.0"
 MIN_MACOS="13.0"
 
 # v3.26.0: 配布用ビルド (GitHub Actions が使用)。
