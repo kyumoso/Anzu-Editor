@@ -12,7 +12,7 @@ permissions:
 jobs:
   build:
     # NSGlassEffectView のコンパイルに macOS 26 SDK が必要
-    runs-on: macos-26
+    runs-on: macos-15-intel
     timeout-minutes: 30
     permissions:
       contents: write
@@ -20,6 +20,9 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+
+      - name: 一時的 macOS 26 SDK を選ぶ
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
 
       - name: Rust のターゲットを追加
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
