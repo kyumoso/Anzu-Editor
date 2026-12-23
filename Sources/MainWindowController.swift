@@ -232,6 +232,7 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
     func windowDidBecomeKey(_ notification: Notification) {
         AppDelegate.shared?.activeMainWindowController = self
         checkExternalFileModifications()
+        NotificationCenter.default.post(name: .anzuActiveTabChanged, object: nil)
     }
 
     func windowDidResignKey(_ notification: Notification) {
@@ -300,6 +301,7 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
                 SakuraToolButtonSpec(id: "box", title: "矩形", symbol: "rectangle.dashed", tooltip: "矩形(箱型)選択モード (⌘B)", action: #selector(toggleBoxModeAction)),
                 SakuraToolButtonSpec(id: "wrap", title: "折返", symbol: "arrow.turn.down.left", tooltip: "行の折り返し切替", action: #selector(toggleWrapAction)),
                 SakuraToolButtonSpec(id: "split", title: "2分割", symbol: "rectangle.split.1x2", tooltip: "同一ファイルの上下2分割表示切替 (⌘\\)", action: #selector(toggleSplitEditorAction)),
+                SakuraToolButtonSpec(id: "diff", title: "差分", symbol: "plus.forwardslash.minus", tooltip: "保存前との差分を表示 (⌃⌘S)", action: #selector(showUnsavedChangesAction)),
                 SakuraToolButtonSpec(id: "tail", title: "Tail", symbol: "arrow.down.to.line.compact", tooltip: "ログ追従 tail -f モード切替 (⌃⌘T)", action: #selector(toggleTailFollowAction)),
                 SakuraToolButtonSpec(id: "csvGrid", title: "CSV表", symbol: "tablecells", tooltip: "CSV / TSV ビューアー切替 (⌃⌘G)", action: #selector(toggleCSVTableViewAction)),
                 SakuraToolButtonSpec(id: "preview", title: "プレビュー", symbol: "sidebar.right", tooltip: "MD/HTML リアルタイムプレビュー切替 (F4 / ⌘P)", action: #selector(togglePreviewAction)),
@@ -972,6 +974,7 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
         if !csvTableVisible {
             window?.makeFirstResponder(currentEditor)
         }
+        NotificationCenter.default.post(name: .anzuActiveTabChanged, object: nil)
     }
 
     /// v3.25.4: タブに覚えておいたカーソルとスクロール位置を復元する (本文の長さに合わせて切り詰める)
@@ -1621,6 +1624,10 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
     @objc func openOutlineAction() {
         let ext = activeTab.fileURL?.pathExtension ?? "md"
         OutlineWindowController.shared.presentAndRefresh(text: activeTab.text, ext: ext)
+    }
+
+    @objc func showUnsavedChangesAction() {
+        DiffWindowController.shared.present()
     }
 
     @objc func openDevUtilityAction() {

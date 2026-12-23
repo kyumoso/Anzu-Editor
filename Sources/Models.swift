@@ -594,6 +594,10 @@ extension Notification.Name {
     static let anzuSearchHighlightChanged = Notification.Name("anzuSearchHighlightChanged")
     static let anzuRecentFilesChanged = Notification.Name("anzuRecentFilesChanged")
     static let anzuMenuBarModeChanged = Notification.Name("anzuMenuBarModeChanged")
+    /// タブの本文か、保存済みの内容が変わった (object は DocumentTab)
+    static let anzuDocumentTabContentChanged = Notification.Name("anzuDocumentTabContentChanged")
+    /// 手前のエディタウィンドウか、そこで選んでいるタブが変わった
+    static let anzuActiveTabChanged = Notification.Name("anzuActiveTabChanged")
 }
 
 final class DocumentTab {
@@ -601,10 +605,15 @@ final class DocumentTab {
     var title: String
     var fileURL: URL?
     var text: String {
-        didSet { cachedLineCount = DocumentTab.countLines(in: text) }
+        didSet {
+            cachedLineCount = DocumentTab.countLines(in: text)
+            NotificationCenter.default.post(name: .anzuDocumentTabContentChanged, object: self)
+        }
     }
     private(set) var cachedLineCount: Int
-    var savedText: String
+    var savedText: String {
+        didSet { NotificationCenter.default.post(name: .anzuDocumentTabContentChanged, object: self) }
+    }
     var savedLinesSnapshot: [String]
     var bookmarkedLines: Set<Int> = [] // 1-based line numbers
     var encoding: TextEncodingOption

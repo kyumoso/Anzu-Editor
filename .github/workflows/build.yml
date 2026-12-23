@@ -32,6 +32,8 @@ jobs:
           cargo test --manifest-path RustGrepCore/Cargo.toml
           swiftc -swift-version 5 Sources/Updater.swift Tests/UpdaterTests/main.swift -o "$RUNNER_TEMP/updater_tests"
           "$RUNNER_TEMP/updater_tests" "dist/Anzu Editor.app"
+          swiftc -swift-version 5 -O Sources/LineDiff.swift Tests/LineDiffTests/main.swift -o "$RUNNER_TEMP/line_diff_tests"
+          "$RUNNER_TEMP/line_diff_tests"
 
       - name: 起動確認
         run: |

@@ -49,6 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         if activeMainWindowController === wc {
             activeMainWindowController = windowControllers.last
         }
+        if windowControllers.isEmpty { DiffWindowController.shared.closeWindow() }
     }
 
     func showPreferences() {
@@ -383,6 +384,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         let tailItem = NSMenuItem(title: "ログ追従 (tail -f) モード切替", action: #selector(MainWindowController.toggleTailFollowAction), keyEquivalent: "t")
         tailItem.keyEquivalentModifierMask = [.command, .control]
         viewMenu.addItem(tailItem)
+        let diffItem = NSMenuItem(title: "保存前との差分を表示", action: #selector(MainWindowController.showUnsavedChangesAction), keyEquivalent: "s")
+        diffItem.keyEquivalentModifierMask = [.command, .control]
+        viewMenu.addItem(diffItem)
         viewMenu.addItem(.separator())
         viewMenu.addItem(withTitle: "ダークモード / ライトモード切替", action: #selector(MainWindowController.toggleDarkModeAction), keyEquivalent: "D")
         viewMenu.addItem(.separator())
