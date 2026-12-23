@@ -1,4 +1,4 @@
-// Grep の「前後の行を表示」のテスト。main.swift 以外の Sources と一緒にコンパイルして実行する (build.yml を参照)。
+// Grep の「前後の行を表示」のテスト。本体の Sources (起動処理を除く) と一緒にコンパイルして実行する (build.yml を参照)。
 import Cocoa
 
 var failures = 0
