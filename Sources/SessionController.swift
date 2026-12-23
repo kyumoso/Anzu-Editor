@@ -264,12 +264,13 @@ final class SessionController {
 
     /// 「保存しない」を選んだ内容は残さず、開いていたファイルだけを記録する
     private func saveFinalState(of windows: [MainWindowController]) {
-        var (snapshot, backups) = capture(windows, discardingUnsaved: true)
+        let captured = capture(windows, discardingUnsaved: true)
+        var snapshot = captured.0
         snapshot.endedCleanly = true
         lastSnapshot = nil
         queue.sync {
             do {
-                try store.save(snapshot, backups: backups)
+                try store.save(snapshot, backups: captured.1)
                 store.markRestoring(false)
             } catch {
                 NSLog("Anzu Editor: 終了時の状態を記録できませんでした: \(error)")

@@ -39,11 +39,6 @@ jobs:
       - name: TMP UI
         if: always()
         run: python3 Tests/ui_tmp.py
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: shots
-          path: shots
 
       - name: 起動確認
         run: |

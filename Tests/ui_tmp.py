@@ -1,35 +1,40 @@
-# 一時的: 実際にキー入力して強制終了・復元・通常終了ダイアログを確認する
-import subprocess, time, os, pathlib, json, sys
-app = pathlib.Path("dist/Anzu Editor.app").resolve()
-out = pathlib.Path("shots"); out.mkdir(exist_ok=True)
+# 一時的: 実際のキー入力とダイアログ操作で確認する (マージ前に削除)
+import subprocess, time, pathlib, json
+app = str(pathlib.Path("dist/Anzu Editor.app").resolve())
 home = pathlib.Path("/tmp/uihome"); (home/"Library").mkdir(parents=True)
 S = home/"Library/Application Support/Anzu Editor/Session"
-doc = home/"a.txt"; doc.write_text("disk\n")
-def osa(s):
-    r = subprocess.run(["osascript","-e",s],capture_output=True,text=True,timeout=60); print("osa",s[:90],"->",r.stdout.strip(),r.stderr.strip(),flush=True); return r.stdout.strip()
-def launch(*a):
-    p=subprocess.Popen([app/"Contents/MacOS/AnzuEditor",*a],env=os.environ|{"CFFIXED_USER_HOME":str(home)}); time.sleep(6); return p
-def shot(n): subprocess.run(["screencapture","-x",str(out/(n+".png"))]); 
-def key(s): osa(f'tell application "System Events" to {s}'); time.sleep(0.7)
-def state():
-    d=json.loads((S/"session.json").read_text()); print(json.dumps([[t["title"],t["isDirty"],t["isActive"],(S/t["backup"]).read_text() if t.get("backup") else None] for w in d["windows"] for t in w["tabs"]],ensure_ascii=False),"clean=",d["endedCleanly"],flush=True)
-p=launch(); shot("1-first")
-key('keystroke "unsaved memo"'); key('keystroke "t" using command down'); key('keystroke "second"')
-time.sleep(5); state(); shot("2-typed"); p.kill(); p.wait()
-doc_app=subprocess.Popen(["true"])
-p=launch(); shot("3-restored-notice"); key('key code 36'); time.sleep(2); shot("4-restored")
-key('keystroke " more"'); time.sleep(5); state()
-# ファイルを開く → 編集 → 強制終了 → 外部変更 → 復元
-subprocess.run(["open","-a",str(app),str(doc)]); time.sleep(4); key('keystroke "EDIT "'); time.sleep(5); state(); shot("5-file")
-p.kill(); p.wait(); time.sleep(1); doc.write_text("changed outside\n")
-p=launch(); shot("6-notice"); key('key code 36'); time.sleep(2); shot("7-external"); key('key code 36'); time.sleep(5); state(); shot("8-kept")
-print("disk:",doc.read_text())
-# 終了 → 各タブ「保存しない」
-osa('ignoring application responses\ntell application "System Events" to keystroke "q" using command down\nend ignoring'); time.sleep(2); shot("9-quit")
-for i in range(3):
-    osa('tell application "System Events" to tell process "AnzuEditor" to click button "保存しない" of window 1'); time.sleep(1.5); shot(f"10-quit-{i}")
-time.sleep(2); print("exit",p.poll()); state(); print(list(S.iterdir()))
-p=launch(); shot("11-relaunch-clean"); state()
-# 最後のウィンドウを閉じてから終了
-key('keystroke "w" using command down'); time.sleep(2); state(); osa(f'tell application "{app}" to quit'); time.sleep(3); print("exit",p.poll()); state()
-if p.poll() is None: p.kill()
+doc = home/"a.txt"; doc.write_text("disk\n"); doc2 = home/"b.txt"; doc2.write_text("second file\n")
+def log(*a): print("##", *a, flush=True)
+def osa(*lines):
+    r = subprocess.run(["osascript"]+[x for l in lines for x in ("-e",l)],capture_output=True,text=True,timeout=60)
+    if r.stderr.strip(): log("osa error", lines, r.stderr.strip())
+    return r.stdout.strip()
+def alive(): return subprocess.run(["pgrep","-x","AnzuEditor"],capture_output=True).returncode==0
+def launch(*files):
+    subprocess.run(["open","-a",app,"--env",f"CFFIXED_USER_HOME={home}",*map(str,files)],check=True); time.sleep(6)
+def kill(): subprocess.run(["pkill","-9","-x","AnzuEditor"]); time.sleep(1.5)
+def key(s,wait=0.8): osa(f'tell application "System Events" to {s}'); time.sleep(wait)
+def dialog(label):
+    out = osa('tell application "System Events" to tell process "AnzuEditor"','set r to ""','repeat with w in windows',
+      'set t to (value of static texts of w) as text','if (count of static texts of w) < 6 then set r to r & " | " & t & " [" & ((name of buttons of w) as text) & "]"','end repeat','return r','end tell')
+    log("dialog", label, repr(out))
+def click(name):
+    osa('tell application "System Events" to tell process "AnzuEditor"','repeat with w in windows',f'if exists button "{name}" of w then','click button "'+name+'" of w','exit repeat','end if','end repeat','end tell'); time.sleep(1.5)
+def state(label):
+    d=json.loads((S/"session.json").read_text()); log(label, json.dumps([[t["title"],"dirty" if t["isDirty"] else "clean","active" if t["isActive"] else "",(S/t["backup"]).read_bytes().decode() if t.get("backup") else None] for w in d["windows"] for t in w["tabs"]],ensure_ascii=False),"endedCleanly",d["endedCleanly"], "files",len(list(S.glob("*.txt"))))
+kill()
+launch(); key('keystroke "memo"'); key('keystroke "t" using command down'); key('keystroke "second"'); time.sleep(4); state("1 入力後"); kill()
+launch(doc); dialog("2 ファイル指定で起動"); key('key code 36'); dialog("2 閉じた後"); time.sleep(3); state("2 復元+指定ファイル")
+key('keystroke "EDIT "'); time.sleep(4); state("3 ファイル編集"); kill(); doc.write_text("changed outside\n")
+launch(); dialog("4 復元"); key('key code 36',2); dialog("4 外部変更"); key('key code 36'); dialog("4 閉じた後"); time.sleep(4); state("4 Return で編集を維持"); log("disk", repr(doc.read_text()))
+key('keystroke "s" using command down',2); time.sleep(4); state("5 保存後"); log("disk", repr(doc.read_text()))
+key('keystroke "z" using command down'); time.sleep(4); state("6 保存後に取り消し"); key('keystroke "Z" using command down')
+launch(doc2); state("7 起動中に2つ目を開く")
+key('keystroke "q" using command down',2); dialog("8 終了確認"); click("キャンセル"); log("alive",alive()); time.sleep(4); state("8 キャンセル後")
+key('keystroke "q" using command down',2)
+for i in range(2): click("保存しない")
+time.sleep(2); log("9 alive (False のはず)",alive()); state("9 保存しないで終了")
+launch(); dialog("10 再起動"); time.sleep(3); state("10 タブだけ復元")
+key('keystroke "w" using command down'); time.sleep(4); state("11 1つ閉じる"); key('keystroke "w" using command down',2); state("11 最後を閉じる"); log("alive",alive())
+osa(f'tell application "{app}" to quit'); time.sleep(3); log("alive",alive()); state("12 ウィンドウなしで終了"); kill()
+(S.parent/"restoring").touch(); launch(); dialog("13 復元中断の確認"); click("復元せずに起動"); time.sleep(1); dialog("13 通知"); key('key code 36'); time.sleep(4); state("13"); log([p.name for p in S.parent.iterdir()]); kill()

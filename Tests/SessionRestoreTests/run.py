@@ -42,11 +42,11 @@ def seed(tabs, ended_cleanly):
 
 def launch():
     """起動し、復元後の最初の自動保存で一覧が書き直されるまで待つ"""
-    before = index.stat().st_mtime_ns
+    before = index.stat().st_ino  # 書き直すたびに別のファイルに置き換わる
     p = subprocess.Popen([app / "Contents/MacOS/AnzuEditor"], env=os.environ | {"CFFIXED_USER_HOME": str(home)})
     for _ in range(60):
         time.sleep(0.5)
-        if index.stat().st_mtime_ns != before and not (root / "restoring").exists():
+        if index.exists() and index.stat().st_ino != before and not (root / "restoring").exists():
             return p
     p.kill()
     sys.exit("FAIL 自動保存が始まらない")
