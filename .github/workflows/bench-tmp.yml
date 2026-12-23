@@ -1,0 +1,16 @@
+name: bench-tmp
+on:
+  push:
+    branches: [claude/project-thread-5xsech]
+permissions:
+  contents: read
+jobs:
+  bench:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with: {persist-credentials: false}
+      - run: PROFILE=1 Tests/TypingBenchmark/run.sh
+      - if: always()
+        run: cut -c1-170 /tmp/anzu_sample.txt | awk 'NR<700' || true
