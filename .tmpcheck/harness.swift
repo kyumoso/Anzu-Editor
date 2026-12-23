@@ -69,5 +69,5 @@ for w in delegate.windowControllers { for t in w.tabs { t.markSaved() }; w.windo
 pump(0.5); check("本体を閉じると差分も閉じる", !dw.isVisible)
 print("fails", fails); exit(fails == 0 ? 0 : 1)
 }
-DispatchQueue.main.asyncAfter(deadline: .now() + 2) { runChecks() }
+Timer.scheduledTimer(withTimeInterval: 2, repeats: false) { _ in runChecks() }
 app.run()
