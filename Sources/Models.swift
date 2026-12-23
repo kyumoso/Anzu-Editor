@@ -600,11 +600,27 @@ final class DocumentTab {
     let id = UUID()
     var title: String
     var fileURL: URL?
+    /// 本文。画面で編集中のタブでは、大きなファイルで 1 文字ごとに全文を写さずに済むよう、読まれたときに画面側から取り出す
     var text: String {
-        didSet { cachedLineCount = DocumentTab.countLines(in: text) }
+        get {
+            if let storage = editingStorage {
+                storedText = String(storage.mutableString)
+                editingStorage = nil
+            }
+            return storedText
+        }
+        set {
+            editingStorage = nil
+            storedText = newValue
+            cachedLineCount = DocumentTab.countLines(in: newValue)
+        }
     }
+    private var storedText: String
+    /// storedText より新しい本文を持つ画面側のバッファ (storedText が最新なら nil)
+    private var editingStorage: NSTextStorage?
     private(set) var cachedLineCount: Int
-    var savedText: String
+    var savedText: String { didSet { savedLength = (savedText as NSString).length } }
+    private var savedLength: Int
     var savedLinesSnapshot: [String]
     var bookmarkedLines: Set<Int> = [] // 1-based line numbers
     var encoding: TextEncodingOption
@@ -630,7 +646,20 @@ final class DocumentTab {
     /// v3.25.4: ファイルが外部で削除・移動されたことを通知済みなら true (同じ通知を繰り返さない)
     var missingOnDiskNotified: Bool = false
 
-    var isDirty: Bool { text != savedText }
+    var isDirty: Bool {
+        // 長さが違えば中身を比べるまでもない (入力中はほとんどこちらで決まる)
+        if let storage = editingStorage, storage.length != savedLength { return true }
+        return text != savedText
+    }
+
+    /// 画面で本文が編集されたことを記録する。全文を取り出すのは text が読まれたとき
+    func noteEdited(in storage: NSTextStorage, lineCount: Int) {
+        editingStorage = storage
+        cachedLineCount = lineCount
+    }
+
+    /// 画面側のバッファを別のタブに使う前に、編集後の本文を取り込む
+    func detachFromEditor() { _ = text }
 
     /// v3.25.4: タブを別のウィンドウへ移すときに呼ぶ。取り消し履歴の各操作は元のウィンドウのテキストビューに
     /// 結び付いているため、残したまま移すと、移動先での ⌘Z が元のウィンドウの別ファイルを書き換えてしまう
@@ -647,9 +676,10 @@ final class DocumentTab {
     init(title: String = "(無題1)", fileURL: URL? = nil, text: String = "", encoding: TextEncodingOption = PreferencesManager.shared.defaultEncoding, lineEnding: LineEndingOption = PreferencesManager.shared.defaultLineEnding, isGrepResult: Bool = false) {
         self.title = title
         self.fileURL = fileURL
-        self.text = text
+        self.storedText = text
         self.cachedLineCount = DocumentTab.countLines(in: text)
         self.savedText = text
+        self.savedLength = (text as NSString).length
         self.savedLinesSnapshot = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
         self.encoding = encoding == .autoDetect ? .utf8 : encoding
         self.lineEnding = lineEnding

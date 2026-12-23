@@ -133,6 +133,7 @@ for arch in $ARCHS; do
         -import-objc-header RustGrepCore/anzu_grep_core.h \
         -Xlinker -dead_strip \
         Sources/Models.swift \
+        Sources/TextTracker.swift \
         Sources/SearchAndMacro.swift \
         Sources/EditorViews.swift \
         Sources/CSVTableView.swift \

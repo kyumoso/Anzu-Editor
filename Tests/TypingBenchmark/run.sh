@@ -3,10 +3,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 WORK="$(mktemp -d)"
-cp -R Sources "$WORK/Sources"
+SRC="${SRC:-Sources}"
+cp -R "$SRC" "$WORK/Sources"
 sed -i '' '/^let app = NSApplication.shared/,$d' "$WORK/Sources/main.swift"
 cat Tests/TypingBenchmark/bench.swift >> "$WORK/Sources/main.swift"
-FLAGS=(); LIBS=(); HDR=RustGrepCore/anzu_grep_core.h
+FLAGS=(); [ -f "$SRC/TextTracker.swift" ] && FLAGS=(-D CHECK); LIBS=(); HDR=RustGrepCore/anzu_grep_core.h
 if [ -n "${PROFILE:-}" ]; then
     python3 Tests/TypingBenchmark/profile_inject.py "$WORK/Sources"
     cat > "$WORK/b.rs" <<'RS'
@@ -18,7 +19,7 @@ RS
     rustc --crate-type cdylib -C opt-level=3 "$WORK/b.rs" -o "$WORK/libbenchrs.dylib"
     cp RustGrepCore/anzu_grep_core.h "$WORK/h.h"; echo '#include <stddef.h>
 size_t bench_count_lf(const unsigned short *p, size_t n);' >> "$WORK/h.h"; HDR="$WORK/h.h"
-    FLAGS=(-D PROFILE); LIBS=("$WORK/libbenchrs.dylib")
+    FLAGS+=(-D PROFILE); LIBS=("$WORK/libbenchrs.dylib")
 fi
 cargo build --release --manifest-path RustGrepCore/Cargo.toml
 swiftc -swift-version 5 -Osize -whole-module-optimization -import-objc-header "$HDR" ${FLAGS[@]+"${FLAGS[@]}"} \

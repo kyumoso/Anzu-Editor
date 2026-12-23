@@ -9,14 +9,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, macos-15-intel]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 12
+        what: [old, new, check]
+    runs-on: macos-15-intel
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
-        with: {persist-credentials: false}
-      - if: matrix.os != 'macos-26'
-        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
-      - run: PROFILE=1 Tests/TypingBenchmark/run.sh
+        with: {persist-credentials: false, fetch-depth: 0}
+      - run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+      - if: matrix.what == 'old'
+        run: git worktree add /tmp/old origin/main && SRC=/tmp/old/Sources PROFILE=1 Tests/TypingBenchmark/run.sh
+      - if: matrix.what == 'new'
+        run: PROFILE=1 Tests/TypingBenchmark/run.sh
+      - if: matrix.what == 'check'
+        run: Tests/TypingBenchmark/run.sh check
       - if: always()
-        run: cut -c1-170 /tmp/anzu_sample.txt | awk 'NR<700' || true
+        run: cut -c1-170 /tmp/anzu_sample.txt | awk 'NR<600' || true

@@ -146,16 +146,62 @@ enum SyntaxHighlighter {
         return rx
     }
 
-    /// Full syntax + emphasis + search-hit pass (called only on text edit, tab switch, theme/zoom, or search change).
-    static func highlight(textStorage liveStorage: NSTextStorage, fileURL: URL?, rainbowCSV: Bool, selectedRange: NSRange, fontSizeOverride: CGFloat? = nil) {
-        let fullText = String(liveStorage.mutableString)
+    /// 入力のたびに全体を色付けし直しても負担にならない長さ
+    private static let smallDocumentUTF16Length = 50_000
+
+    /// 色付けの結果がその行だけで決まるなら true。
+    /// HTML のタグや Markdown のリンク、正規表現での検索は行をまたぐことがあるため、全体を見る必要がある
+    private static func isLineLocal(fileURL: URL?, rainbowCSV: Bool) -> Bool {
+        let cfg = SearchState.shared.config
+        if PreferencesManager.shared.prefs.spec(for: .searchHit).visible && cfg.highlightAll && !cfg.query.isEmpty {
+            let query = SearchEngine.effectiveQuery(for: cfg)
+            if cfg.matchMode == .regex || query.contains(where: { $0.isNewline }) { return false }
+        }
+        if rainbowCSV { return true }
+        return !["md", "markdown", "html", "htm", "xml"].contains(fileURL?.pathExtension.lowercased() ?? "")
+    }
+
+    /// 編集された行だけを色付けする。行をまたぐ色付けが古いまま残る可能性があるときは false を返すので、
+    /// 呼び出し側は入力が落ち着いてから highlight で全体をそろえる
+    static func highlightEdited(textStorage: NSTextStorage, editedRange: NSRange, fileURL: URL?, rainbowCSV: Bool, selectedRange: NSRange, fontSizeOverride: CGFloat? = nil) -> Bool {
+        let lineLocal = isLineLocal(fileURL: fileURL, rainbowCSV: rainbowCSV)
+        if !lineLocal && textStorage.length <= smallDocumentUTF16Length {
+            highlight(textStorage: textStorage, fileURL: fileURL, rainbowCSV: rainbowCSV, selectedRange: selectedRange, fontSizeOverride: fontSizeOverride)
+            return true
+        }
+        let text = textStorage.mutableString
+        let start = min(editedRange.location, text.length)
+        let lines = text.lineRange(for: NSRange(location: start, length: min(editedRange.length, text.length - start)))
+        removeCursorOverlays(textStorage: textStorage)
+        highlight(lines: lines, of: textStorage, fileURL: fileURL, rainbowCSV: rainbowCSV, fontSizeOverride: fontSizeOverride)
+        updateCursorOverlays(textStorage: textStorage, selectedRange: selectedRange, fontSizeOverride: fontSizeOverride)
+        return lineLocal
+    }
+
+    /// Full syntax + emphasis + search-hit pass (tab switch, theme/zoom, search change, and multi-line syntax after typing pauses).
+    static func highlight(textStorage: NSTextStorage, fileURL: URL?, rainbowCSV: Bool, selectedRange: NSRange, fontSizeOverride: CGFloat? = nil) {
+        removeCursorOverlays(textStorage: textStorage)
+        highlight(lines: NSRange(location: 0, length: textStorage.length), of: textStorage, fileURL: fileURL, rainbowCSV: rainbowCSV, fontSizeOverride: fontSizeOverride)
+        updateCursorOverlays(textStorage: textStorage, selectedRange: selectedRange, fontSizeOverride: fontSizeOverride)
+    }
+
+    /// highlightEdited が false を返したあとに、行をまたぐ色付けをそろえる
+    static func highlightMultiline(textStorage: NSTextStorage, fileURL: URL?, rainbowCSV: Bool, selectedRange: NSRange, fontSizeOverride: CGFloat? = nil) {
+        // 色付けは先頭の一定範囲だけなので、全体を見る必要があるのは検索結果の強調があるときだけ
+        let hasSearchHits = SearchState.shared.config.highlightAll && !SearchState.shared.config.query.isEmpty
+        let length = hasSearchHits ? textStorage.length : min(textStorage.length, maxSyntaxHighlightUTF16Length)
+        let lines = textStorage.mutableString.lineRange(for: NSRange(location: 0, length: length))
+        removeCursorOverlays(textStorage: textStorage)
+        highlight(lines: lines, of: textStorage, fileURL: fileURL, rainbowCSV: rainbowCSV, fontSizeOverride: fontSizeOverride)
+        updateCursorOverlays(textStorage: textStorage, selectedRange: selectedRange, fontSizeOverride: fontSizeOverride)
+    }
+
+    /// lines (行の境界にそろえた範囲) の属性を作り直す
+    private static func highlight(lines: NSRange, of liveStorage: NSTextStorage, fileURL: URL?, rainbowCSV: Bool, fontSizeOverride: CGFloat?) {
+        guard lines.length > 0 else { return }
+        let fullText = liveStorage.mutableString.substring(with: lines)
         let nsStr = fullText as NSString
         let fullRange = NSRange(location: 0, length: nsStr.length)
-        let storageID = ObjectIdentifier(liveStorage)
-        guard fullRange.length > 0 else {
-            overlayStates.removeValue(forKey: storageID)
-            return
-        }
 
         let prefs = PreferencesManager.shared.prefs
         let textSpec = prefs.spec(for: .text)
@@ -181,7 +227,7 @@ enum SyntaxHighlighter {
             .paragraphStyle: paraStyle
         ], range: fullRange)
 
-        let syntaxRange = NSRange(location: 0, length: min(fullRange.length, maxSyntaxHighlightUTF16Length))
+        let syntaxRange = NSRange(location: 0, length: max(0, min(fullRange.length, maxSyntaxHighlightUTF16Length - lines.location)))
         let ext = fileURL?.pathExtension.lowercased() ?? ""
 
         // 1. CSV / TSV Rainbow Column Mode
@@ -280,34 +326,23 @@ enum SyntaxHighlighter {
                 ], range: r)
             }
         }
-
-        // 4. Dynamic Cursor/Selection Overlays (saved for O(1) differential restore on cursor movement!)
-        let state = applyDynamicOverlaysInEditingSession(
-            textStorage: textStorage,
-            nsStr: nsStr,
-            prefs: prefs,
-            isDark: isDark,
-            font: font,
-            boldFont: boldFont,
-            selectedRange: selectedRange
-        )
-        overlayStates[storageID] = state
         textStorage.endEditing()
         // 画面側は全角文字などのフォントを AppKit が代替フォントに補正しているので、同じ補正をかけてから比べる
         textStorage.fixAttributes(in: fullRange)
-        applyChangedAttributes(from: textStorage, to: liveStorage)
+        applyChangedAttributes(from: textStorage, to: liveStorage, at: lines.location)
     }
 
     /// v3.25.4: 属性が変わった範囲だけを書き換える (変わっていない部分のレイアウトを保つため)
-    private static func applyChangedAttributes(from desired: NSAttributedString, to live: NSTextStorage) {
-        let length = min(desired.length, live.length)
+    private static func applyChangedAttributes(from desired: NSAttributedString, to live: NSTextStorage, at offset: Int) {
+        let length = min(desired.length, live.length - offset)
         var changes: [(range: NSRange, attrs: [NSAttributedString.Key: Any])] = []
         var pos = 0
         while pos < length {
             var wantRange = NSRange()
             var haveRange = NSRange()
             let want = desired.attributes(at: pos, effectiveRange: &wantRange)
-            let have = live.attributes(at: pos, effectiveRange: &haveRange)
+            let have = live.attributes(at: offset + pos, effectiveRange: &haveRange)
+            haveRange.location -= offset
             let end = min(NSMaxRange(wantRange), NSMaxRange(haveRange), length)
             if !(want as NSDictionary).isEqual(to: have) {
                 if let last = changes.last, NSMaxRange(last.range) == pos, (last.attrs as NSDictionary).isEqual(to: want) {
@@ -320,13 +355,15 @@ enum SyntaxHighlighter {
         }
         guard !changes.isEmpty else { return }
         live.beginEditing()
-        for change in changes { live.setAttributes(change.attrs, range: change.range) }
+        for change in changes {
+            live.setAttributes(change.attrs, range: NSRange(location: offset + change.range.location, length: change.range.length))
+        }
         live.endEditing()
     }
 
     /// Lightweight differential pass for cursor movement & selection changes (no regex or full-document attribute reset!).
     static func updateCursorOverlays(textStorage: NSTextStorage, selectedRange: NSRange, fontSizeOverride: CGFloat? = nil) {
-        let nsStr = textStorage.string as NSString
+        let nsStr = textStorage.mutableString as NSString
         let docLen = nsStr.length
         let storageID = ObjectIdentifier(textStorage)
         guard docLen > 0 else {
@@ -360,24 +397,7 @@ enum SyntaxHighlighter {
         let boldFont = NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask)
 
         textStorage.beginEditing()
-
-        if oldState.lastLength == docLen {
-            // Restore brackets in reverse order first, then multi-word backgrounds
-            for b in oldState.bracketEntries.reversed() where NSMaxRange(b.range) <= docLen {
-                if let fg = b.prevFg { textStorage.addAttribute(.foregroundColor, value: fg, range: b.range) }
-                else { textStorage.removeAttribute(.foregroundColor, range: b.range) }
-
-                if let bg = b.prevBg { textStorage.addAttribute(.backgroundColor, value: bg, range: b.range) }
-                else { textStorage.removeAttribute(.backgroundColor, range: b.range) }
-
-                if let f = b.prevFont { textStorage.addAttribute(.font, value: f, range: b.range) }
-            }
-            for m in oldState.multiEntries where NSMaxRange(m.range) <= docLen {
-                if let bg = m.prevBg { textStorage.addAttribute(.backgroundColor, value: bg, range: m.range) }
-                else { textStorage.removeAttribute(.backgroundColor, range: m.range) }
-            }
-        }
-
+        if oldState.lastLength == docLen { restore(oldState, in: textStorage) }
         let nextState = applyDynamicOverlaysInEditingSession(
             textStorage: textStorage,
             nsStr: nsStr,
@@ -386,11 +406,57 @@ enum SyntaxHighlighter {
             font: font,
             boldFont: boldFont,
             selectedRange: selectedRange,
-            precomputedBrackets: newBrackets,
-            hasPrecomputedBrackets: true
+            brackets: newBrackets
         )
         overlayStates[storageID] = nextState
         textStorage.endEditing()
+    }
+
+    /// 対括弧や選択語の強調を外して、元の属性に戻す
+    private static func removeCursorOverlays(textStorage: NSTextStorage) {
+        guard let state = overlayStates.removeValue(forKey: ObjectIdentifier(textStorage)),
+              state.lastLength == textStorage.length,
+              !state.multiEntries.isEmpty || !state.bracketEntries.isEmpty else { return }
+        textStorage.beginEditing()
+        restore(state, in: textStorage)
+        textStorage.endEditing()
+    }
+
+    private static func restore(_ state: DynamicOverlayState, in textStorage: NSTextStorage) {
+        // Restore brackets in reverse order first, then multi-word backgrounds
+        for b in state.bracketEntries.reversed() {
+            if let fg = b.prevFg { textStorage.addAttribute(.foregroundColor, value: fg, range: b.range) }
+            else { textStorage.removeAttribute(.foregroundColor, range: b.range) }
+
+            if let bg = b.prevBg { textStorage.addAttribute(.backgroundColor, value: bg, range: b.range) }
+            else { textStorage.removeAttribute(.backgroundColor, range: b.range) }
+
+            if let f = b.prevFont { textStorage.addAttribute(.font, value: f, range: b.range) }
+        }
+        for m in state.multiEntries {
+            if let bg = m.prevBg { textStorage.addAttribute(.backgroundColor, value: bg, range: m.range) }
+            else { textStorage.removeAttribute(.backgroundColor, range: m.range) }
+        }
+    }
+
+    /// 本文の編集に合わせて、強調している位置をずらす。編集された部分にかかる強調は、行の色付けで消えるので忘れてよい
+    static func shiftCursorOverlays(textStorage: NSTextStorage, editedRange: NSRange, delta: Int) {
+        let id = ObjectIdentifier(textStorage)
+        guard var state = overlayStates[id] else { return }
+        let oldEnd = NSMaxRange(editedRange) - delta
+        func shifted(_ r: NSRange) -> NSRange? {
+            if NSMaxRange(r) <= editedRange.location { return r }
+            return r.location >= oldEnd ? NSRange(location: r.location + delta, length: r.length) : nil
+        }
+        state.multiEntries = state.multiEntries.compactMap { e in
+            shifted(e.range).map { MultiBgBackup(range: $0, prevBg: e.prevBg) }
+        }
+        state.bracketEntries = state.bracketEntries.compactMap { e in
+            shifted(e.range).map { BracketBackup(range: $0, prevFg: e.prevFg, prevBg: e.prevBg, prevFont: e.prevFont) }
+        }
+        state.lastLength += delta
+        state.lastSelectedRange = NSRange(location: NSNotFound, length: 0)
+        overlayStates[id] = state
     }
 
     private static func applyDynamicOverlaysInEditingSession(
@@ -401,8 +467,7 @@ enum SyntaxHighlighter {
         font: NSFont,
         boldFont: NSFont,
         selectedRange: NSRange,
-        precomputedBrackets: (NSRange, NSRange)? = nil,
-        hasPrecomputedBrackets: Bool = false
+        brackets: (NSRange, NSRange)?
     ) -> DynamicOverlayState {
         var state = DynamicOverlayState()
         state.lastSelectedRange = selectedRange
@@ -438,8 +503,7 @@ enum SyntaxHighlighter {
         // Matching Bracket Highlight
         let brSpec = prefs.spec(for: .bracketMatch)
         if brSpec.visible {
-            let pairRanges = hasPrecomputedBrackets ? precomputedBrackets : findMatchingBracketRanges(in: nsStr, cursorLoc: selectedRange.location)
-            if let (r1, r2) = pairRanges {
+            if let (r1, r2) = brackets {
                 let targetFont = brSpec.bold ? boldFont : font
                 for r in [r1, r2] where NSMaxRange(r) <= nsStr.length {
                     let prevFg = textStorage.attribute(.foregroundColor, at: r.location, effectiveRange: nil) as? NSColor

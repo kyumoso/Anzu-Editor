@@ -2,14 +2,15 @@ import re,sys,glob
 root=sys.argv[1]
 targets={
  'Models.swift':['static func detectIfAny','private static func countLines'],
- 'SyntaxAndMarkdown.swift':['static func highlight(','private static func applyChangedAttributes','static func updateCursorOverlays','private static func applyRegex','static func enumerateURLs'],
+ 'SyntaxAndMarkdown.swift':['static func highlight(','static func highlight(lines','static func highlightEdited','static func shiftCursorOverlays','private static func applyChangedAttributes','static func updateCursorOverlays','private static func applyRegex','static func enumerateURLs'],
  'EditorViews.swift':['private func cachedLinesAndStarts','func pixelXFor','func notifyCursor()','override func didChangeText()','override func drawBackground(in rect','private func drawInvisibleMarks','func charHexUnderCursor'],
  'MainWindowController.swift':['private func syncEditorToActiveTab','private func layoutAllSubviews'],
 }
 for f,ts in targets.items():
     p=f'{root}/{f}'; L=open(p).read().split('\n')
     for t in ts:
-        i=next(i for i,l in enumerate(L) if t in l)
+        i=next((i for i,l in enumerate(L) if t in l),None)
+        if i is None: continue
         while not L[i].rstrip().endswith('{'): i+=1
         name=re.search(r'func (\w+)',t).group(1)
         L.insert(i+1,f'let _pp = Prof("{name}"); defer {{ _pp.end() }}')
@@ -46,5 +47,5 @@ struct Prof {
         g=s.index('final class LineNumberGutterView'); h=s.index('override func draw(_ dirtyRect: NSRect) {',g); e=s.index('{',h)+1
         s=s[:e]+'\nlet _pp = Prof("gutter draw"); defer { _pp.end() }'+s[e:]
     if f=='MainWindowController.swift':
-        s=s.replace('        activeTab.text = textView.string\n','        do { let _pf = Prof("text copy"); activeTab.text = textView.string; _pf.end() }\n',1)
+        s=s.replace('        refreshAfterEdit()\n','        do { let _pf = Prof("refreshAfterEdit"); refreshAfterEdit(); _pf.end() }\n',1); s=s.replace('        activeTab.text = textView.string\n','        do { let _pf = Prof("text copy"); activeTab.text = textView.string; _pf.end() }\n',1)
     open(p,'w').write(s)

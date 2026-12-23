@@ -34,16 +34,99 @@ final class TypingBenchmark {
         }.1
     }
 
+    #if CHECK
+    /// 変わった行だけを更新した結果が、全体を作り直した結果と同じかを確かめる
+    func check() {
+        guard let wc = AppDelegate.shared?.windowControllers.first else { print("no window"); exit(1) }
+        PreferencesManager.shared.autoOpenCSVViewer = false
+        var failures = 0
+        func expect(_ ok: Bool, _ what: String) { if !ok { failures += 1; print("  NG: \(what)") } }
+        srandom(20261223)
+        let pieces = ["a", "あ", "\n", "\r\n", "\r", "\"", "(", ")", "「」", "<b>", "-->", "<!--", "// x", "https://example.com/a", ",", "\t", "one\ntwo\r\nthree\n", "return", "😀", "[l](u)", "`c`"]
+        for ext in ["txt", "csv", "swift", "html", "md"] {
+            for size in [3_000, 70_000] {
+                for query in ["", "return", "a.?\\n"] {
+                    SearchState.shared.config.query = query
+                    SearchState.shared.config.matchMode = query.contains("\\") ? .regex : .normal
+                    SearchState.shared.config.highlightAll = true
+                    let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("anzu_check_\(size)_\(query.count).\(ext)")
+                    let base = makeText(bytes: size, ext: ext == "csv" ? "csv" : "txt")
+                    try! (ext == "html" ? "<p class=\"x\">\n" + base + "</p>\n" : base).write(to: url, atomically: true, encoding: .utf8)
+                    wc.openFile(url: url, jumpLine: nil)
+                    let tv = wc.currentEditor
+                    let storage = tv.textStorage!
+                    let name = "\(ext) \(size) [\(query)]"
+                    for step in 0..<25 {
+                        let len = storage.length
+                        if step % 8 == 7 {
+                            tv.undoManager?.undo()
+                        } else {
+                            let loc = step % 3 == 0 ? min(len, 40 + Int(random()) % 200) : Int(random()) % (len + 1)
+                            let del = step % 4 == 0 ? min(len - loc, Int(random()) % 120) : 0
+                            tv.setSelectedRange(NSRange(location: loc, length: 0))
+                            tv.breakUndoCoalescing()
+                            tv.insertText(pieces[Int(random()) % pieces.count], replacementRange: NSRange(location: loc, length: del))
+                        }
+                        let live = tv.string
+                        var fresh = LineIndex()
+                        fresh.update(text: live as NSString, editedRange: NSRange(location: 0, length: storage.length), delta: storage.length)
+                        expect(fresh.starts == tv.textTracker.lineIndex.starts, "\(name) \(step): 行の索引")
+                        expect(fresh.lineEnding == tv.textTracker.lineIndex.lineEnding, "\(name) \(step): 改行コード")
+                        expect(LineEndingOption.detectIfAny(in: live) == fresh.lineEnding, "\(name) \(step): 改行コードの判定")
+                        if step % 5 == 0 {
+                            expect(wc.activeTab.text == live, "\(name) \(step): タブの本文")
+                            expect(wc.activeTab.isDirty == (live != wc.activeTab.savedText), "\(name) \(step): 未保存の印")
+                        }
+                        if step % 6 == 5 {
+                            settle(0.5)
+                            let partial = NSAttributedString(attributedString: storage)
+                            tv.onFunctionKeyPressed?(5, [])
+                            var at = 0
+                            var same = true
+                            while same && at < partial.length {
+                                var r1 = NSRange(), r2 = NSRange()
+                                let a = partial.attributes(at: at, effectiveRange: &r1), b = storage.attributes(at: at, effectiveRange: &r2)
+                                if !(a as NSDictionary).isEqual(to: b) {
+                                    same = false
+                                    let ctx = (live as NSString).substring(with: NSRange(location: max(0, at - 10), length: min(20, partial.length - max(0, at - 10))))
+                                    expect(false, "\(name) \(step): 色付け at \(at) \(ctx.debugDescription) \(a.keys.count) \(b.keys.count)")
+                                }
+                                at = min(NSMaxRange(r1), NSMaxRange(r2))
+                            }
+                        }
+                    }
+                    let edited = tv.string
+                    wc.newTabAction()
+                    wc.selectTab(at: wc.tabs.count - 2)
+                    expect(wc.currentEditor.string == edited, "\(name): タブを切り替えて戻った後の本文")
+                    // 元に戻し切ると未保存の印が消える
+                    while tv.undoManager?.canUndo == true { tv.undoManager?.undo() }
+                    expect(tv.string == wc.activeTab.savedText && !wc.activeTab.isDirty, "\(name): すべて取り消した後")
+                    for t in wc.tabs { t.markSaved() }
+                }
+            }
+            print("  \(ext): 確認済み")
+        }
+        SearchState.shared.config.query = ""
+        print(failures == 0 ? "すべて一致" : "\(failures) 件の不一致")
+        exit(failures == 0 ? 0 : 1)
+    }
+    #endif
+
     func run() {
         setvbuf(stdout, nil, _IOLBF, 0)
-        let args = CommandLine.arguments.dropFirst()
-        let cases = args.isEmpty ? ["1:txt", "5:txt", "5:log", "5:csv", "20:txt"] : Array(args)
+        var cases = Array(ProcessInfo.processInfo.arguments.dropFirst())
+        #if CHECK
+        if cases == ["check"] { check() }
+        #endif
+        if cases.isEmpty { cases = ["1:txt", "5:txt", "5:log", "5:csv"] }
         guard let wc = AppDelegate.shared?.windowControllers.first else { print("no window"); exit(1) }
         PreferencesManager.shared.autoOpenCSVViewer = false
         settle(1)
         for c in cases {
-            let parts = c.split(separator: ":")
-            let mb = Int(parts[0])!, ext = String(parts[1])
+            let parts = c.components(separatedBy: ":")
+            guard parts.count == 2, let mb = Int(parts[0]) else { print("指定が正しくありません: \(c)"); exit(1) }
+            let ext = parts[1]
             let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("anzu_bench_\(mb).\(ext)")
             try! makeText(bytes: mb * 1_000_000, ext: ext).write(to: url, atomically: true, encoding: .utf8)
             print("== \(mb)MB .\(ext)")
@@ -112,7 +195,11 @@ final class TypingBenchmark {
         let swiftFast = med { c1 = 0; buf.withUnsafeBufferPointer { for u in $0 where u == 0x0A { c1 &+= 1 } } }
         var c2 = 0
         let rust = med { c2 = Int(bench_count_lf(buf, buf.count)) }
+        #if CHECK
+        let now = 0.0
+        #else
         let now = med { tv.invalidateLineCache(); _ = tv.lineNumberAtUTF16Offset(n) }
+        #endif
         let str = tv.string
         let utf8 = med { _ = LineEndingOption.detectIfAny(in: str) }
         print(String(format: "  [計算だけの比較] 行の索引(現行) %.1f / 改行判定(現行) %.1f / 本文コピー %.1f / 改行走査 Swift書き直し %.2f / 改行走査 Rust %.2f ms (%d=%d)", now, utf8, copy, swiftFast, rust, c1, c2))
