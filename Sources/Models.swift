@@ -601,10 +601,18 @@ final class DocumentTab {
     var title: String
     var fileURL: URL?
     var text: String {
-        didSet { cachedLineCount = DocumentTab.countLines(in: text) }
+        didSet {
+            cachedLineCount = DocumentTab.countLines(in: text)
+            contentRevision &+= 1
+        }
     }
     private(set) var cachedLineCount: Int
-    var savedText: String
+    var savedText: String {
+        didSet { contentRevision &+= 1 }
+    }
+    /// v3.27.0: text か savedText が変わるたびに増える番号。自動保存で変更の有無を調べるのに使う
+    private(set) var contentRevision = 0
+    private var dirtyCache: (revision: Int, isDirty: Bool)?
     var savedLinesSnapshot: [String]
     var bookmarkedLines: Set<Int> = [] // 1-based line numbers
     var encoding: TextEncodingOption
@@ -630,7 +638,13 @@ final class DocumentTab {
     /// v3.25.4: ファイルが外部で削除・移動されたことを通知済みなら true (同じ通知を繰り返さない)
     var missingOnDiskNotified: Bool = false
 
-    var isDirty: Bool { text != savedText }
+    /// v3.27.0: 自動保存が数秒ごとに調べるため、本文が変わったときだけ全文を比べる
+    var isDirty: Bool {
+        if let cache = dirtyCache, cache.revision == contentRevision { return cache.isDirty }
+        let dirty = (text != savedText)
+        dirtyCache = (contentRevision, dirty)
+        return dirty
+    }
 
     /// v3.25.4: タブを別のウィンドウへ移すときに呼ぶ。取り消し履歴の各操作は元のウィンドウのテキストビューに
     /// 結び付いているため、残したまま移すと、移動先での ⌘Z が元のウィンドウの別ファイルを書き換えてしまう
@@ -677,9 +691,14 @@ final class DocumentTab {
         }
     }
 
+    /// v3.27.0: 変更の比較元になる「最後に保存した内容」を差し替える
+    func setSavedBaseline(_ saved: String) {
+        savedText = saved
+        savedLinesSnapshot = saved.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+    }
+
     func markSaved() {
-        savedText = text
-        savedLinesSnapshot = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        setSavedBaseline(text)
         if let u = fileURL, let attrs = try? FileManager.default.attributesOfItem(atPath: u.path) {
             if let mod = attrs[.modificationDate] as? Date {
                 lastKnownModDate = mod

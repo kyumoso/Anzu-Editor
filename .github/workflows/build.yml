@@ -32,6 +32,18 @@ jobs:
           cargo test --manifest-path RustGrepCore/Cargo.toml
           swiftc -swift-version 5 Sources/Updater.swift Tests/UpdaterTests/main.swift -o "$RUNNER_TEMP/updater_tests"
           "$RUNNER_TEMP/updater_tests" "dist/Anzu Editor.app"
+          swiftc -swift-version 5 Sources/SessionStore.swift Tests/SessionStoreTests/main.swift -o "$RUNNER_TEMP/session_store_tests"
+          "$RUNNER_TEMP/session_store_tests"
+          python3 Tests/SessionRestoreTests/run.py "dist/Anzu Editor.app"
+
+      - name: TMP UI
+        if: always()
+        run: python3 Tests/ui_tmp.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots
+          path: shots
 
       - name: 起動確認
         run: |
