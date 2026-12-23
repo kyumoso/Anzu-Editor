@@ -36,10 +36,6 @@ jobs:
           "$RUNNER_TEMP/session_store_tests"
           python3 Tests/SessionRestoreTests/run.py "dist/Anzu Editor.app"
 
-      - name: TMP UI
-        if: always()
-        run: python3 Tests/ui_tmp.py
-
       - name: 起動確認
         run: |
           open "dist/Anzu Editor.app"
