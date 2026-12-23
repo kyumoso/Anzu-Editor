@@ -143,6 +143,8 @@ for arch in $ARCHS; do
         Sources/MainWindowController.swift \
         Sources/Updater.swift \
         Sources/UpdateController.swift \
+        Sources/SessionStore.swift \
+        Sources/SessionController.swift \
         Sources/main.swift \
         "$ARCH_RUST_LIB" \
         -framework Cocoa \

@@ -618,14 +618,23 @@ final class DocumentTab {
             editingStorage = nil
             storedText = newValue
             cachedLineCount = DocumentTab.countLines(in: newValue)
+            contentRevision &+= 1
         }
     }
     private var storedText: String
     /// storedText より新しい本文を持つ画面側のバッファ (storedText が最新なら nil)
     private var editingStorage: NSTextStorage?
     private(set) var cachedLineCount: Int
-    var savedText: String { didSet { savedLength = (savedText as NSString).length } }
+    var savedText: String {
+        didSet {
+            savedLength = (savedText as NSString).length
+            contentRevision &+= 1
+        }
+    }
     private var savedLength: Int
+    /// v3.27.0: text か savedText が変わるたびに増える番号。自動保存で変更の有無を調べるのに使う
+    private(set) var contentRevision = 0
+    private var dirtyCache: (revision: Int, isDirty: Bool)?
     var savedLinesSnapshot: [String]
     var bookmarkedLines: Set<Int> = [] // 1-based line numbers
     var encoding: TextEncodingOption
@@ -651,16 +660,20 @@ final class DocumentTab {
     /// v3.25.4: ファイルが外部で削除・移動されたことを通知済みなら true (同じ通知を繰り返さない)
     var missingOnDiskNotified: Bool = false
 
+    /// v3.27.0: 自動保存が数秒ごとに調べるため、本文が変わったときだけ全文を比べる
     var isDirty: Bool {
+        if let cache = dirtyCache, cache.revision == contentRevision { return cache.isDirty }
         // 長さが違えば中身を比べるまでもない (入力中はほとんどこちらで決まる)
-        if let storage = editingStorage, storage.length != savedLength { return true }
-        return text != savedText
+        let dirty = (editingStorage.map { $0.length != savedLength } ?? false) || text != savedText
+        dirtyCache = (contentRevision, dirty)
+        return dirty
     }
 
     /// 画面で本文が編集されたことを記録する。全文を取り出すのは text が読まれたとき
     func noteEdited(in storage: NSTextStorage, lineCount: Int) {
         editingStorage = storage
         cachedLineCount = lineCount
+        contentRevision &+= 1
     }
 
     /// 画面側のバッファを別のタブに使う前に、編集後の本文を取り込む
@@ -712,9 +725,14 @@ final class DocumentTab {
         }
     }
 
+    /// v3.27.0: 変更の比較元になる「最後に保存した内容」を差し替える
+    func setSavedBaseline(_ saved: String) {
+        savedText = saved
+        savedLinesSnapshot = saved.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+    }
+
     func markSaved() {
-        savedText = text
-        savedLinesSnapshot = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        setSavedBaseline(text)
         if let u = fileURL, let attrs = try? FileManager.default.attributesOfItem(atPath: u.path) {
             if let mod = attrs[.modificationDate] as? Date {
                 lastKnownModDate = mod

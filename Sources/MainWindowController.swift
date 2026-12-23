@@ -234,7 +234,12 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
 
     func windowDidBecomeKey(_ notification: Notification) {
         AppDelegate.shared?.activeMainWindowController = self
-        checkExternalFileModifications()
+        // v3.27.0: ダイアログを閉じた瞬間にここへ来ると、続けて出す確認ダイアログがすぐに閉じて
+        // 「現在の内容を維持」を選んだことになる。前のダイアログが終わってから (通常モードに戻ってから) 確認する
+        RunLoop.main.perform(inModes: [.default]) { [weak self] in
+            guard let self = self, self.window?.isKeyWindow == true else { return }
+            self.checkExternalFileModifications()
+        }
     }
 
     func windowDidResignKey(_ notification: Notification) {
@@ -248,6 +253,9 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
     func windowWillClose(_ notification: Notification) {
         cancelAllGrepSessions()
         stopAllTailMonitoring()
+        if let all = AppDelegate.shared?.windowControllers, all.count == 1, all[0] === self {
+            SessionController.shared.lastWindowWillClose(self)
+        }
         AppDelegate.shared?.removeWindowController(self)
     }
 
@@ -883,14 +891,29 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
         PreferencesManager.shared.toggleDarkMode()
     }
 
+    /// v3.25.4: 今表示しているタブのカーソルとスクロール位置を覚えておき、戻ってきたときに復元する
+    func rememberViewState() {
+        guard let shown = textView.activeTab else { return }
+        shown.savedSelection = textView.selectedRange()
+        shown.savedScrollOrigin = editorScroll.contentView.bounds.origin
+    }
+
+    /// v3.27.0: 前回のタブを並べる。新しく作ったウィンドウに対して 1 回だけ呼ぶ
+    func restoreTabs(_ restored: [DocumentTab], activeIndex: Int) {
+        // 最初から置いてある空のタブを、閉じるアニメーションなしで取り除く
+        tabBar.reload(tabs: [], activeIndex: 0, animated: false)
+        tabs = restored
+        selectTab(at: activeIndex)
+        for (index, tab) in tabs.enumerated() where tab.isTailFollowEnabled {
+            startTailMonitoring(for: tab)
+            pollTailForTab(at: index, forceScrollBottom: true)
+        }
+    }
+
     func selectTab(at index: Int) {
         guard index >= 0 && index < tabs.count else { return }
-        // v3.25.4: 今表示しているタブのカーソルとスクロール位置を覚えておき、戻ってきたときに復元する
-        if let shown = textView.activeTab {
-            shown.savedSelection = textView.selectedRange()
-            shown.savedScrollOrigin = editorScroll.contentView.bounds.origin
-            shown.detachFromEditor()
-        }
+        rememberViewState()
+        textView.activeTab?.detachFromEditor()
         activeTabIndex = index
         let tab = tabs[index]
         let prefs = PreferencesManager.shared.prefs
@@ -2049,7 +2072,7 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
     }
 
     func checkExternalFileModifications() {
-        guard !isCheckingExternalChanges else { return }
+        guard !isCheckingExternalChanges, !SessionController.shared.isRestoring else { return }
         isCheckingExternalChanges = true
         defer { isCheckingExternalChanges = false }
 
@@ -2089,8 +2112,13 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
                 a.informativeText = tab.isDirty
                     ? "このタブには未保存の編集もあります。ディスク上の最新ファイルで再読み込みしますか？"
                     : "ディスク上の最新の内容で再読み込みしますか？"
-                a.addButton(withTitle: "再読み込み")
-                a.addButton(withTitle: "現在の内容を維持")
+                let reloadButton = a.addButton(withTitle: "再読み込み")
+                let keepButton = a.addButton(withTitle: "現在の内容を維持")
+                if tab.isDirty {
+                    // v3.27.0: 未保存の編集があるときは、Return で編集を失わないようにする
+                    reloadButton.keyEquivalent = ""
+                    keepButton.keyEquivalent = "\r"
+                }
                 if a.runModal() == .alertFirstButtonReturn {
                     // v3.25.4: 文字コードを指定して開き直したタブは、その文字コードのまま読み直す
                     reloadTabFromDisk(at: idx, forcedEncoding: tab.encodingChosenByUser ? tab.encoding : .autoDetect)
@@ -2348,6 +2376,8 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
         splitGutterView.needsDisplay = true
         tabBar.reload(tabs: tabs, activeIndex: activeTabIndex)
         window?.title = "\(url.path) — Anzu Editor"
+        // 保存した直後に落ちても、保存前の控えが復元されないようにする
+        SessionController.shared.saveIfChanged()
         return true
     }
 

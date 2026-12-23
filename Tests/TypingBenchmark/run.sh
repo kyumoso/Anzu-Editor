@@ -21,4 +21,6 @@ swiftc -swift-version 5 -Osize -whole-module-optimization -target "$(uname -m)-a
     -import-objc-header RustGrepCore/anzu_grep_core.h ${FLAGS[@]+"${FLAGS[@]}"} \
     "$WORK"/Sources/*.swift RustGrepCore/target/release/libanzu_grep_core.a \
     -framework Cocoa -framework WebKit -o "$WORK/typing_benchmark"
-CASES="$*" "$WORK/typing_benchmark"
+# 自動保存の控えや設定を、普段使っている Anzu Editor のものと分ける
+mkdir -p "$WORK/home"
+CFFIXED_USER_HOME="$WORK/home" CASES="$*" "$WORK/typing_benchmark"
