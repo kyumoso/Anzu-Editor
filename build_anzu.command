@@ -103,9 +103,12 @@ fi
 RUST_LIB="RustGrepCore/libanzu_grep_core.a"
 if [ -n "$DIST_DIR" ]; then
     # 配布用は CPU ごとにビルドし、次の手順でそれぞれの本体とリンクする
+    # (--target をまとめて渡すと、cargo が全 CPU 分を並列にコンパイルする)
+    RUST_TARGETS=()
     for arch in $ARCHS; do
-        "$CARGO_BIN" build --release --manifest-path RustGrepCore/Cargo.toml --target "${arch/arm64/aarch64}-apple-darwin"
+        RUST_TARGETS+=(--target "${arch/arm64/aarch64}-apple-darwin")
     done
+    "$CARGO_BIN" build --release --manifest-path RustGrepCore/Cargo.toml "${RUST_TARGETS[@]}"
 else
     if [ -n "$CARGO_BIN" ] && [ -f "RustGrepCore/Cargo.toml" ]; then
         if [ ! -f "$RUST_LIB" ] || [ "RustGrepCore/src/lib.rs" -nt "$RUST_LIB" ] || [ "RustGrepCore/Cargo.toml" -nt "$RUST_LIB" ]; then
@@ -123,6 +126,8 @@ fi
 
 echo "[3/4] Anzu Editor ネイティブ本体を最適化コンパイル中 (-Osize -wmo + Rustリンク)..."
 BIN_DIR="$(mktemp -d)"
+SWIFTC_PIDS=()
+# 複数の CPU 向けは同時にコンパイルする
 for arch in $ARCHS; do
     ARCH_RUST_LIB="$RUST_LIB"
     if [ -n "$DIST_DIR" ]; then
@@ -152,7 +157,11 @@ for arch in $ARCHS; do
         "$ARCH_RUST_LIB" \
         -framework Cocoa \
         -framework WebKit \
-        -o "$BIN_DIR/$arch"
+        -o "$BIN_DIR/$arch" &
+    SWIFTC_PIDS+=($!)
+done
+for pid in "${SWIFTC_PIDS[@]}"; do
+    wait "$pid"  # どれかが失敗したら set -e で中止する
 done
 lipo -create "$BIN_DIR"/* -output "$MACOS_DIR/$EXEC_NAME"
 rm -rf "$BIN_DIR"

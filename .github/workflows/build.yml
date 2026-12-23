@@ -1,6 +1,7 @@
 name: build
 
-# PR ではビルドとテストだけを行う。リリースを公開すると、アプリ内アップデートで使う zip を作って添付する。
+# PR ではビルドとテストだけを行う。リリースを公開すると、アプリ内アップデートで使う zip を添付する。
+# 時間を短くするため、アプリのビルドと、アプリ本体を使わないテストを別の Mac で同時に行う。
 on:
   pull_request:
   release:
@@ -14,8 +15,6 @@ jobs:
     # Apple シリコンの macos-26 は混雑時に割り当てられず、15 分ほどで打ち切られるため Intel を使う
     runs-on: macos-15-intel
     timeout-minutes: 30
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v5
         with:
@@ -30,29 +29,22 @@ jobs:
       - name: ビルド
         run: ANZU_DIST_DIR=dist ANZU_ARCHS="arm64 x86_64" ./build_anzu.command
 
-      - name: テスト
+      - name: 版数の確認
+        if: github.event_name == 'release'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
         run: |
-          cargo test --manifest-path RustGrepCore/Cargo.toml
+          version="$(plutil -extract CFBundleShortVersionString raw "dist/Anzu Editor.app/Contents/Info.plist")"
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::タグ $TAG とアプリの版数 $version が一致しません"
+            exit 1
+          fi
+
+      - name: アプリを使うテスト
+        run: |
           swiftc -swift-version 5 Sources/Updater.swift Tests/UpdaterTests/main.swift -o "$RUNNER_TEMP/updater_tests"
           "$RUNNER_TEMP/updater_tests" "dist/Anzu Editor.app"
-          swiftc -swift-version 5 -O Sources/LineDiff.swift Tests/LineDiffTests/main.swift -o "$RUNNER_TEMP/line_diff_tests"
-          "$RUNNER_TEMP/line_diff_tests"
-          swiftc -swift-version 5 Sources/SessionStore.swift Tests/SessionStoreTests/main.swift -o "$RUNNER_TEMP/session_store_tests"
-          "$RUNNER_TEMP/session_store_tests"
           python3 Tests/SessionRestoreTests/run.py "dist/Anzu Editor.app"
-          swiftc -swift-version 5 Sources/PrintSupport.swift Tests/PrintTests/main.swift -o "$RUNNER_TEMP/print_tests"
-          "$RUNNER_TEMP/print_tests" "$RUNNER_TEMP/print_sample.pdf"
-          # テスト用の main.swift と組み合わせるため、本体の main.swift から起動処理だけを除く
-          sed '/^let app = /,$d' Sources/main.swift > "$RUNNER_TEMP/AppDelegate.swift"
-          arch="$(uname -m)"
-          swiftc -swift-version 5 -import-objc-header RustGrepCore/anzu_grep_core.h \
-            $(ls Sources/*.swift | grep -v '/main.swift$') "$RUNNER_TEMP/AppDelegate.swift" Tests/GrepTests/main.swift \
-            "RustGrepCore/target/${arch/arm64/aarch64}-apple-darwin/release/libanzu_grep_core.a" \
-            -framework Cocoa -framework WebKit -o "$RUNNER_TEMP/grep_tests"
-          "$RUNNER_TEMP/grep_tests"
-
-      - name: 編集のテスト
-        run: Tests/TypingBenchmark/run.sh check
 
       - name: 起動確認
         run: |
@@ -63,16 +55,68 @@ jobs:
           sleep 5
           pgrep -x AnzuEditor
 
+      - name: zip にまとめる
+        run: |
+          version="$(plutil -extract CFBundleShortVersionString raw "dist/Anzu Editor.app/Contents/Info.plist")"
+          ditto -c -k --sequesterRsrc --keepParent "dist/Anzu Editor.app" "$RUNNER_TEMP/AnzuEditor-v$version.zip"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: app
+          path: ${{ runner.temp }}/AnzuEditor-v*.zip
+          if-no-files-found: error
+          retention-days: 1
+
+  test:
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: macOS 26 SDK を選ぶ (NSGlassEffectView のコンパイルに必要)
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+
+      - name: テスト
+        run: |
+          cargo test --manifest-path RustGrepCore/Cargo.toml
+          swiftc -swift-version 5 -O Sources/LineDiff.swift Tests/LineDiffTests/main.swift -o "$RUNNER_TEMP/line_diff_tests"
+          "$RUNNER_TEMP/line_diff_tests"
+          swiftc -swift-version 5 Sources/SessionStore.swift Tests/SessionStoreTests/main.swift -o "$RUNNER_TEMP/session_store_tests"
+          "$RUNNER_TEMP/session_store_tests"
+          swiftc -swift-version 5 Sources/PrintSupport.swift Tests/PrintTests/main.swift -o "$RUNNER_TEMP/print_tests"
+          "$RUNNER_TEMP/print_tests" "$RUNNER_TEMP/print_sample.pdf"
+
+      - name: Grep のテスト
+        run: |
+          cargo build --release --manifest-path RustGrepCore/Cargo.toml
+          # テスト用の main.swift と組み合わせるため、本体の main.swift から起動処理だけを除く
+          sed '/^let app = /,$d' Sources/main.swift > "$RUNNER_TEMP/AppDelegate.swift"
+          swiftc -swift-version 5 -import-objc-header RustGrepCore/anzu_grep_core.h \
+            $(ls Sources/*.swift | grep -v '/main.swift$') "$RUNNER_TEMP/AppDelegate.swift" Tests/GrepTests/main.swift \
+            RustGrepCore/target/release/libanzu_grep_core.a \
+            -framework Cocoa -framework WebKit -o "$RUNNER_TEMP/grep_tests"
+          "$RUNNER_TEMP/grep_tests"
+
+      - name: 編集のテスト
+        run: Tests/TypingBenchmark/run.sh check
+
+  # ビルドとテストの両方が成功したときだけ添付する
+  release:
+    if: github.event_name == 'release'
+    needs: [build, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: app
+
       - name: リリースに添付
-        if: github.event_name == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
-        run: |
-          version="$(plutil -extract CFBundleShortVersionString raw "dist/Anzu Editor.app/Contents/Info.plist")"
-          if [ "$TAG" != "v$version" ]; then
-            echo "::error::タグ $TAG とアプリの版数 $version が一致しません"
-            exit 1
-          fi
-          ditto -c -k --sequesterRsrc --keepParent "dist/Anzu Editor.app" "$RUNNER_TEMP/AnzuEditor-$TAG.zip"
-          gh release upload "$TAG" "$RUNNER_TEMP/AnzuEditor-$TAG.zip" --clobber --repo "$GITHUB_REPOSITORY"
+        run: gh release upload "$TAG" "AnzuEditor-$TAG.zip" --clobber --repo "$GITHUB_REPOSITORY"
