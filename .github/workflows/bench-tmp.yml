@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [old, new, check, csvopen]
+        what: [csvopen]
     runs-on: macos-15-intel
     timeout-minutes: 10
     steps:
@@ -23,4 +23,4 @@ jobs:
       - if: matrix.what == 'check'
         run: Tests/TypingBenchmark/run.sh check
       - if: matrix.what == 'csvopen'
-        run: SAMPLE=1 Tests/TypingBenchmark/run.sh 1:csv; cut -c1-230 /tmp/anzu_sample.txt | awk 'NR>40 && NR<140'
+        run: SAMPLE=1 Tests/TypingBenchmark/run.sh 1:csv; cut -c1-230 /tmp/anzu_sample.txt | awk 'NR>38 && NR<130'

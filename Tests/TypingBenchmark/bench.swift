@@ -148,6 +148,7 @@ final class TypingBenchmark {
             }
             let open = clock { wc.openFile(url: url, jumpLine: nil); wc.window?.displayIfNeeded(); CATransaction.flush() }.1
             log(String(format: "  開く: %.0f ms", open))
+            if ProcessInfo.processInfo.environment["SAMPLE"] != nil, p.isRunning { p.waitUntilExit() }  // TMP
             let tv = wc.currentEditor
             let len = { (tv.string as NSString).length }
             for (name, pos) in [("末尾(初回)", 1.0), ("末尾", 1.0), ("中央", 0.5), ("先頭", 0.0)] {
