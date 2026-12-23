@@ -47,9 +47,10 @@ final class TextPrintLayout {
         textAttributes = [
             .font: font,
             Self.colorKey: NSColor.black.cgColor,
+            Self.languageKey: "ja",
             Self.paragraphKey: Self.paragraphStyle(tabInterval: CGFloat(max(1, settings.tabWidth)) * digitWidth)
         ]
-        labelAttributes = [.font: font, Self.colorKey: CGColor(gray: 0.45, alpha: 1)]
+        labelAttributes = [.font: font, Self.colorKey: CGColor(gray: 0.45, alpha: 1), Self.languageKey: "ja"]
         ascent = font.ascender
         rowHeight = ceil((font.ascender - font.descender) * 1.15)
         rowsPerPage = max(1, Int((settings.pageSize.height - Self.headerHeight) / rowHeight))
@@ -161,6 +162,8 @@ final class TextPrintLayout {
     }
 
     private static let colorKey = NSAttributedString.Key(kCTForegroundColorAttributeName as String)
+    /// 等幅フォントにない漢字を、OS の言語設定にかかわらず日本語の字形で出すための指定
+    private static let languageKey = NSAttributedString.Key(kCTLanguageAttributeName as String)
     private static let paragraphKey = NSAttributedString.Key(kCTParagraphStyleAttributeName as String)
 
     private static func paragraphStyle(tabInterval: CGFloat) -> CTParagraphStyle {

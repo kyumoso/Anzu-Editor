@@ -76,6 +76,10 @@ if let t1 = bounds("TAB1", in: tabs), let t2 = bounds("TAB2", in: tabs),
     check("タブの後ろの文字が PDF にある", false)
 }
 
+// 字形
+let kanji = document("直す 骨 ABC").pdfData(info: info, showLineNumbers: true)!
+check("漢字は日本語フォントで出力する", kanji.range(of: Data("Hiragino".utf8)) != nil && kanji.range(of: Data("PingFang".utf8)) == nil)
+
 // ページ割り
 let many = (1...500).map { "行 \($0) です" }.joined(separator: "\n")
 let manyPDF = pdf(many)
