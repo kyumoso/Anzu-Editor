@@ -99,6 +99,8 @@ final class DiffWindowController: NSWindowController, NSWindowDelegate, NSTableV
 
         let bar = NSStackView(views: [summaryLabel, NSView(), showAllCheckbox, previousButton, nextButton])
         bar.orientation = .horizontal
+        bar.distribution = .fill
+        bar.translatesAutoresizingMaskIntoConstraints = true   // ほかの部品と同じく frame で配置する
         bar.spacing = 10
         bar.edgeInsets = NSEdgeInsets(top: 0, left: 14, bottom: 0, right: 14)
         bar.frame = NSRect(x: 0, y: 0, width: root.bounds.width, height: Self.barHeight)
