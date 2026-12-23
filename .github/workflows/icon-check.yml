@@ -1,0 +1,37 @@
+name: icon-check (temporary)
+on: pull_request
+jobs:
+  icon:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          sw_vers
+          A="$RUNNER_TEMP/T.app"; RES_DIR="$A/Contents/Resources"; mkdir -p "$RES_DIR" "$A/Contents/MacOS"
+          sed -n '/^ICONSET_DIR=/,/^rm -rf "\$ICONSET_DIR" 2/p' build_anzu.command > "$RUNNER_TEMP/i.sh"
+          cat "$RUNNER_TEMP/i.sh"
+          export RES_DIR; bash -e "$RUNNER_TEMP/i.sh"
+          ls -l "$RES_DIR"; iconutil -c iconset "$RES_DIR/AppIcon.icns" -o "$RUNNER_TEMP/o.iconset"; ls "$RUNNER_TEMP/o.iconset"
+          cp /bin/echo "$A/Contents/MacOS/T"
+          plutil -create xml1 "$A/Contents/Info.plist"
+          for kv in CFBundleExecutable:T CFBundleIdentifier:t.icon CFBundlePackageType:APPL CFBundleIconFile:AppIcon CFBundleName:T; do plutil -insert "${kv%%:*}" -string "${kv#*:}" "$A/Contents/Info.plist"; done
+          cat > "$RUNNER_TEMP/r.swift" <<'S'
+          import Cocoa
+          let i = NSWorkspace.shared.icon(forFile: CommandLine.arguments[1])
+          let r = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 640, pixelsHigh: 320, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+          NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: r)
+          NSColor.systemPink.setFill(); NSRect(x: 0, y: 0, width: 640, height: 320).fill()
+          i.draw(in: NSRect(x: 20, y: 30, width: 256, height: 256))
+          i.draw(in: NSRect(x: 300, y: 30, width: 128, height: 128))
+          i.draw(in: NSRect(x: 450, y: 30, width: 64, height: 64))
+          i.draw(in: NSRect(x: 530, y: 30, width: 32, height: 32))
+          i.draw(in: NSRect(x: 580, y: 30, width: 16, height: 16))
+          try! r.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: CommandLine.arguments[2]))
+          S
+          swiftc "$RUNNER_TEMP/r.swift" -o "$RUNNER_TEMP/r" && "$RUNNER_TEMP/r" "$A" "$RUNNER_TEMP/out.png"
+          echo "B64START"; base64 -b 200 -i "$RUNNER_TEMP/out.png"; echo "B64END"
