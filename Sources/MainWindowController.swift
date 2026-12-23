@@ -1,5 +1,6 @@
 import Cocoa
 import WebKit
+import UniformTypeIdentifiers
 
 final class RootWorkspaceView: NSView {
     override var isFlipped: Bool { true }
@@ -2216,6 +2217,43 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
             tab.isPartialContent = false
             tab.markSaved()
             selectTab(at: activeTabIndex)
+        }
+    }
+
+    // MARK: - Print & PDF Export
+    private func makePrintDocument() -> PrintDocument {
+        let prefs = PreferencesManager.shared.prefs
+        return PrintDocument(
+            text: currentEditor.string,
+            title: activeTab.title,
+            fontName: prefs.fontName,
+            tabWidth: prefs.profile(for: activeTab.fileURL)?.tabWidth ?? 4
+        )
+    }
+
+    @objc func printDocumentAction() {
+        guard let win = window else { return }
+        makePrintDocument().makePrintOperation(info: PrintDocument.makePrintInfo())
+            .runModal(for: win, delegate: nil, didRun: nil, contextInfo: nil)
+    }
+
+    @objc func exportPDFAction() {
+        let document = makePrintDocument()
+        let options = PrintOptionsController()
+        let p = NSSavePanel()
+        p.allowedContentTypes = [.pdf]
+        let base = document.title.replacingOccurrences(of: "(", with: "").replacingOccurrences(of: ")", with: "")
+        p.nameFieldStringValue = (base as NSString).deletingPathExtension + ".pdf"
+        p.accessoryView = options.view
+        guard p.runModal() == .OK, let url = p.url else { return }
+        guard let data = document.pdfData(info: PrintDocument.makePrintInfo(), showLineNumbers: options.showLineNumbers) else {
+            showSaveErrorAlert(title: "PDFを書き出せませんでした", detail: "PDFの作成に失敗しました。")
+            return
+        }
+        do {
+            try data.write(to: url, options: .atomic)
+        } catch {
+            showSaveErrorAlert(title: "PDFを書き出せませんでした", detail: "\(url.path)\n\(error.localizedDescription)")
         }
     }
 

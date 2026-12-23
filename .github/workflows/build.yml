@@ -38,6 +38,8 @@ jobs:
           swiftc -swift-version 5 Sources/SessionStore.swift Tests/SessionStoreTests/main.swift -o "$RUNNER_TEMP/session_store_tests"
           "$RUNNER_TEMP/session_store_tests"
           python3 Tests/SessionRestoreTests/run.py "dist/Anzu Editor.app"
+          swiftc -swift-version 5 Sources/PrintSupport.swift Tests/PrintTests/main.swift -o "$RUNNER_TEMP/print_tests"
+          "$RUNNER_TEMP/print_tests" "$RUNNER_TEMP/print_sample.pdf"
           # テスト用の main.swift と組み合わせるため、本体の main.swift から起動処理だけを除く
           sed '/^let app = /,$d' Sources/main.swift > "$RUNNER_TEMP/AppDelegate.swift"
           arch="$(uname -m)"
