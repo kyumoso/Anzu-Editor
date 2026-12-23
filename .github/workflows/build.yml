@@ -47,19 +47,6 @@ jobs:
           sleep 5
           pgrep -x AnzuEditor
 
-      - name: 一時的な画面確認 (マージ前に消す)
-        run: |
-          printf 'func hello() {\n\tprint("直す 骨")\n}\n' > /tmp/sample.swift
-          open -a "$PWD/dist/Anzu Editor.app" /tmp/sample.swift; sleep 4
-          shot() { screencapture -x /tmp/$1.png; sips -Z 1300 -s format jpeg -s formatOptions 55 /tmp/$1.png --out /tmp/$1.jpg >/dev/null; echo "IMGBEGIN $1"; base64 -b 1000 -i /tmp/$1.jpg; echo "IMGEND"; }
-          ui() { osascript -e 'tell application "System Events" to tell process "AnzuEditor"' -e "$1" -e 'end tell' || true; }
-          ui 'click menu bar item "ファイル" of menu bar 1'; sleep 2; shot menu
-          ui 'key code 53'; sleep 1
-          ui 'click menu item "PDFとして書き出す..." of menu 1 of menu bar item "ファイル" of menu bar 1' & sleep 6; shot pdf
-          ui 'keystroke return'; sleep 5; shot after
-          find ~ -name "sample.pdf" -not -path "*/Library/*" 2>/dev/null | xargs ls -l || true
-          ui 'keystroke "p" using {command down, option down}'; sleep 8; shot print
-
       - name: リリースに添付
         if: github.event_name == 'release'
         env:
