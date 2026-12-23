@@ -28,6 +28,7 @@ pub struct AnzuGrepConfig {
     pub output_style: i32,
     pub skip_binary: bool,
     pub max_file_size_bytes: u64,
+    pub context_lines: u32,
 }
 
 #[repr(C)]
@@ -501,6 +502,78 @@ fn format_display_line(line: &str, first_match_byte_offset: usize) -> String {
     out
 }
 
+/// 前後の行を表示するときの、ファイル内の一致行 (行番号は 0 始まり)
+struct ContextHit {
+    line_idx: usize,
+    column: usize,
+    first_byte: usize,
+}
+
+/// 一致行と前後 `context` 行を、近いものどうしをまとめたブロックにして `out` に追加する。
+/// 出力の形は Swift 側の `SearchEngine.formatGrepContext` と必ず同じにすること。
+///
+/// ```text
+/// /path/to/file.txt(12,5)  [UTF-8]
+///      11-  前の行
+///      12:  一致した行
+///      13-  後の行
+/// (空行)
+/// ```
+fn format_context_groups(
+    path: &str,
+    enc_label: &str,
+    lines: &[&str],
+    hits: &[ContextHit],
+    context: usize,
+    out: &mut Vec<String>,
+) {
+    // 改行で終わるファイルの、最後の改行より後ろの空文字列は行として表示しない
+    let line_count = match lines.last() {
+        Some(last) if last.is_empty() => lines.len() - 1,
+        _ => lines.len(),
+    };
+    let last_shown = |hit: &ContextHit| {
+        hit.line_idx
+            .saturating_add(context)
+            .min(line_count.saturating_sub(1))
+            .max(hit.line_idx)
+    };
+
+    let mut i = 0;
+    while i < hits.len() {
+        let start = hits[i].line_idx.saturating_sub(context);
+        let mut end = last_shown(&hits[i]);
+        let mut next = i + 1;
+        // 範囲が重なるか隣り合う一致は 1 つのブロックにまとめる
+        while next < hits.len() && hits[next].line_idx.saturating_sub(context) <= end + 1 {
+            end = last_shown(&hits[next]);
+            next += 1;
+        }
+
+        out.push(format!(
+            "{}({},{})  [{}]",
+            path,
+            hits[i].line_idx + 1,
+            hits[i].column,
+            enc_label
+        ));
+        let mut group_hits = hits[i..next].iter().peekable();
+        for idx in start..=end {
+            let (mark, first_byte) = match group_hits.next_if(|h| h.line_idx == idx) {
+                Some(h) => (':', h.first_byte),
+                None => ('-', 0),
+            };
+            let line = lines[idx].strip_suffix('\r').unwrap_or(lines[idx]);
+            // エディタが改行とみなす文字が残っていると、ブロックの行が途中で割れてしまう
+            let shown = format_display_line(line, first_byte)
+                .replace(['\r', '\u{85}', '\u{2028}', '\u{2029}'], " ");
+            out.push(format!("{:>7}{}  {}", idx + 1, mark, shown));
+        }
+        out.push(String::new());
+        i = next;
+    }
+}
+
 fn make_rel_path(path: &Path, root: &Path) -> String {
     path.strip_prefix(root)
         .map(|p| p.to_string_lossy().into_owned())
@@ -761,6 +834,7 @@ pub extern "C" fn anzu_grep_run_streaming(
     let skip_binary = cfg.skip_binary;
     let forced_encoding = cfg.forced_encoding;
     let output_style = cfg.output_style;
+    let context_lines = if output_style == 0 { cfg.context_lines as usize } else { 0 };
 
     // Phase 2: Multi-threaded parallel file scan via Rayon!
     candidates.par_iter().for_each(|(path, file_size)| {
@@ -863,6 +937,7 @@ pub extern "C" fn anzu_grep_run_streaming(
 
         if matcher.has_any_match_bytes(&decoded) {
             let mut file_hit = false;
+            let mut context_hits: Vec<ContextHit> = Vec::new();
             for (line_idx, raw_line) in decoded.split('\n').enumerate() {
                 if (line_idx & 2047) == 2047 && is_cancelled() {
                     break;
@@ -879,6 +954,9 @@ pub extern "C" fn anzu_grep_run_streaming(
                     local_preview = Some(format!("{}({}): {}", rel, line_idx + 1, snippet));
 
                     match output_style {
+                        0 if context_lines > 0 => {
+                            context_hits.push(ContextHit { line_idx, column: col_pos, first_byte });
+                        }
                         0 => {
                             let disp = format_display_line(line, first_byte);
                             local_lines.push(format!(
@@ -909,6 +987,17 @@ pub extern "C" fn anzu_grep_run_streaming(
                         _ => {}
                     }
                 }
+            }
+            if !context_hits.is_empty() {
+                let lines: Vec<&str> = decoded.split('\n').collect();
+                format_context_groups(
+                    &full_path_str,
+                    enc_label,
+                    &lines,
+                    &context_hits,
+                    context_lines,
+                    &mut local_lines,
+                );
             }
             if file_hit {
                 matched_files.fetch_add(1, Ordering::Relaxed);
@@ -1080,5 +1169,45 @@ mod tests {
     fn plain_ascii_stays_utf8() {
         let (_, label) = decode_strict_for_grep(b"hello\nworld\n", 0).unwrap();
         assert_eq!(label, "UTF-8");
+    }
+
+    fn context_output(text: &str, hit_lines: &[usize], context: usize) -> Vec<String> {
+        let lines: Vec<&str> = text.split('\n').collect();
+        let hits: Vec<ContextHit> = hit_lines
+            .iter()
+            .map(|n| ContextHit { line_idx: n - 1, column: 1, first_byte: 0 })
+            .collect();
+        let mut out = Vec::new();
+        format_context_groups("/f", "UTF-8", &lines, &hits, context, &mut out);
+        out
+    }
+
+    #[test]
+    fn context_is_clamped_to_file_and_ignores_trailing_newline() {
+        assert_eq!(
+            context_output("a\r\nb\r\n", &[1], 3),
+            ["/f(1,1)  [UTF-8]", "      1:  a", "      2-  b", ""]
+        );
+        assert_eq!(
+            context_output("a\nb", &[2], u32::MAX as usize),
+            ["/f(2,1)  [UTF-8]", "      1-  a", "      2:  b", ""]
+        );
+    }
+
+    #[test]
+    fn context_merges_touching_groups_and_splits_distant_ones() {
+        let text = "1\n2\n3\n4\n5\n6\n7\n8\n";
+        // 2 と 5 は前後 1 行の範囲 (1-3, 4-6) が隣り合うので 1 つになる
+        assert_eq!(context_output(text, &[2, 5], 1).len(), 1 + 6 + 1);
+        // 2 と 6 は間に表示しない行 (4) があるので分かれる
+        let split = context_output(text, &[2, 6], 1);
+        assert_eq!(split.iter().filter(|l| l.starts_with("/f(")).count(), 2);
+        assert_eq!(split.len(), 2 * (1 + 3 + 1));
+    }
+
+    #[test]
+    fn context_keeps_one_output_line_per_source_line() {
+        let out = context_output("a\rb\u{2028}c\nhit\n", &[2], 1);
+        assert_eq!(out[1], "      1-  a b c");
     }
 }
