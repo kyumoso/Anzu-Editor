@@ -7,6 +7,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     private var prefsWC: PreferencesWindowController?
     private var statusItem: NSStatusItem?
     private let recentFilesMenu = NSMenu(title: "最近使ったファイルを開く")
+    private var didFinishLaunching = false
+    private var pathsToOpenAfterLaunch: [String] = []
 
     override init() {
         super.init()
@@ -19,10 +21,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         buildMainMenu()
         syncMenuBarStatusItem()
         NotificationCenter.default.addObserver(self, selector: #selector(syncMenuBarStatusItem), name: .anzuMenuBarModeChanged, object: nil)
+        NSApp.activate(ignoringOtherApps: true)
+        SessionController.shared.restoreAndStartAutosave(in: self)
         if windowControllers.isEmpty {
             createWindow(with: nil)
         }
-        NSApp.activate(ignoringOtherApps: true)
+        didFinishLaunching = true
+        openFiles(pathsToOpenAfterLaunch)
+        pathsToOpenAfterLaunch = []
+        RunLoop.main.perform(inModes: [.default]) { SessionController.shared.finishRestoring() }
         UpdateController.shared.checkInBackgroundIfNeeded()
     }
 
@@ -44,6 +51,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         wc.window?.makeKeyAndOrderFront(nil)
     }
 
+    /// v3.27.0: 前回のウィンドウを作り直す。画面の外になる位置は使わず、既定の位置に開く
+    func createRestoredWindow(tabs: [DocumentTab], activeIndex: Int, frame: NSRect) -> MainWindowController {
+        let wc = MainWindowController()
+        windowControllers.append(wc)
+        activeMainWindowController = wc
+        let isReachable = NSScreen.screens.contains {
+            let visible = $0.visibleFrame.intersection(frame)
+            return visible.width >= 200 && visible.height >= 100
+        }
+        if isReachable { wc.window?.setFrame(frame, display: false) }
+        wc.restoreTabs(tabs, activeIndex: activeIndex)
+        wc.showWindow(nil)
+        return wc
+    }
+
     func removeWindowController(_ wc: MainWindowController) {
         windowControllers.removeAll { $0 === wc }
         if activeMainWindowController === wc {
@@ -62,14 +84,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     func application(_ sender: NSApplication, openFiles filenames: [String]) {
+        if didFinishLaunching {
+            openFiles(filenames)
+            NSApp.activate(ignoringOtherApps: true)
+        } else {
+            // ファイルを指定して起動したときは起動処理より先に呼ばれるため、前回のタブを復元してから開く
+            pathsToOpenAfterLaunch += filenames
+        }
+        sender.reply(toOpenOrPrint: .success)
+    }
+
+    private func openFiles(_ filenames: [String]) {
+        guard !filenames.isEmpty else { return }
         if windowControllers.isEmpty { createWindow(with: nil) }
         let target = activeMainWindowController ?? windowControllers.first
         for path in filenames {
             target?.openFile(url: URL(fileURLWithPath: path), jumpLine: nil)
         }
         target?.window?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        sender.reply(toOpenOrPrint: .success)
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -80,7 +112,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             }
         }
         // v3.26.0: 準備済みの更新があれば、保存確認が済んだここで新しいアプリに入れ替える
-        return UpdateController.shared.installBeforeTermination() ? .terminateNow : .terminateCancel
+        guard UpdateController.shared.installBeforeTermination() else { return .terminateCancel }
+        SessionController.shared.applicationWillFinish()
+        return .terminateNow
+    }
+
+    // MARK: - 前回のタブの復元 (v3.27.0)
+    @objc func toggleRestoreTabsAction() {
+        SessionController.shared.restoresTabs.toggle()
     }
 
     // MARK: - Software Update (v3.26.0)
@@ -95,6 +134,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(toggleAutoCheckUpdatesAction) {
             menuItem.state = UpdateController.shared.autoCheckEnabled ? .on : .off
+        } else if menuItem.action == #selector(toggleRestoreTabsAction) {
+            menuItem.state = SessionController.shared.restoresTabs ? .on : .off
         }
         return true
     }
@@ -315,6 +356,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         let recentHolder = NSMenuItem(title: "最近使ったファイルを開く", action: nil, keyEquivalent: "")
         recentHolder.submenu = recentFilesMenu
         fileMenu.addItem(recentHolder)
+        let restoreTabsItem = NSMenuItem(title: "起動時に前回のタブを開く", action: #selector(AppDelegate.toggleRestoreTabsAction), keyEquivalent: "")
+        restoreTabsItem.target = self
+        fileMenu.addItem(restoreTabsItem)
 
         fileMenu.addItem(withTitle: "ディスクから再読み込み", action: #selector(MainWindowController.reloadCurrentFileAction), keyEquivalent: "")
 
