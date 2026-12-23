@@ -385,6 +385,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         fileMenu.addItem(withTitle: "タブを閉じる", action: #selector(MainWindowController.closeCurrentTabAction), keyEquivalent: "w")
         fileMenu.addItem(withTitle: "上書き保存", action: #selector(MainWindowController.saveDocumentAction), keyEquivalent: "s")
         fileMenu.addItem(withTitle: "名前を付けて保存...", action: #selector(MainWindowController.saveDocumentAsAction), keyEquivalent: "S")
+        fileMenu.addItem(.separator())
+        fileMenu.addItem(withTitle: "PDFとして書き出す...", action: #selector(MainWindowController.exportPDFAction), keyEquivalent: "")
+        fileMenu.addItem(withTitle: "ページ設定...", action: #selector(NSApplication.runPageLayout(_:)), keyEquivalent: "")
+        // ⌘P は以前からプレビュー切替に使っているため、印刷は ⌥⌘P にする
+        let printItem = NSMenuItem(title: "印刷...", action: #selector(MainWindowController.printDocumentAction), keyEquivalent: "p")
+        printItem.keyEquivalentModifierMask = [.command, .option]
+        fileMenu.addItem(printItem)
         fileItem.submenu = fileMenu; mainMenu.addItem(fileItem)
 
         // Edit
