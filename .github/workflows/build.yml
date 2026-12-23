@@ -49,6 +49,9 @@ jobs:
             -framework Cocoa -framework WebKit -o "$RUNNER_TEMP/grep_tests"
           "$RUNNER_TEMP/grep_tests"
 
+      - name: 編集のテスト
+        run: Tests/TypingBenchmark/run.sh check
+
       - name: 起動確認
         run: |
           # Intel の環境では arm64 側を起動できないので、両方の CPU 向けのコードと署名があることを確かめる

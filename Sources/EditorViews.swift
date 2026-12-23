@@ -1376,7 +1376,7 @@ final class LineNumberGutterView: NSView {
 
         let visibleRect = tv.enclosingScrollView?.contentView.bounds ?? tv.bounds
         let glyphRange = lm.glyphRange(forBoundingRect: visibleRect, in: tc)
-        let nsString = tv.string as NSString
+        let nsString = tv.liveText
         let currentLineIndex = tv.currentCursorLineAndColumn().line
 
         let gutterPt = max(9.0, min(32.0, tv.editorFont.pointSize * 0.84))
@@ -1860,21 +1860,15 @@ final class AnzuTextView: NSTextView {
     private var dragStartGridPos: (line: Int, col: Int)?
     private var preMarkedSnapshot: String?
     private var pinchAccumulator: CGFloat = 0.0
-    private var lineCacheVersion: Int = 0
-    private var lineIndexCache: (version: Int, length: Int, lines: [String], starts: [Int])?
+    /// 上下のエディタで共有する行の索引
+    var textTracker: TextTracker!
+    private var cursorNotificationPending = false
     private var urlTrackingAreaRef: NSTrackingArea?
     private var isShowingURLHandCursor: Bool = false
     private var contextMenuDetectedURL: URL?
 
-    func invalidateLineCache() {
-        lineCacheVersion &+= 1
-        lineIndexCache = nil
-    }
-
-    override func didChangeText() {
-        invalidateLineCache()
-        super.didChangeText()
-    }
+    /// 本文をコピーせずに参照する (string は呼ぶたびに全文をコピーするため、入力や描画の処理では使わない)
+    var liveText: NSString { textStorage?.mutableString ?? NSMutableString() }
 
     var onCursorMoved: ((Int, Int, Int, String, CGFloat) -> Void)?
     var onDoubleClickLine: (() -> Void)?
@@ -2034,7 +2028,8 @@ final class AnzuTextView: NSTextView {
         return textContainerInset.width + (textContainer?.lineFragmentPadding ?? 0.0)
     }
 
-    func pixelXFor(lineIndex: Int, visualCol: Int, lines: [String], starts: [Int]) -> CGFloat {
+    func pixelXFor(lineIndex: Int, visualCol: Int, lines: DocumentLines) -> CGFloat {
+        let starts = lines.starts
         let hw = unitCharWidth()
         let padLeft = textOriginLeftX()
         guard lineIndex >= 0 && lineIndex < lines.count else {
@@ -2055,7 +2050,7 @@ final class AnzuTextView: NSTextView {
 
         var absoluteTextX: CGFloat = padLeft
         if let lm = layoutManager, let tc = textContainer, lineIndex < starts.count {
-            let ns = string as NSString
+            let ns = liveText
             let lineStartChar = starts[lineIndex]
             // v3.25.4: 以前は 1 文字入力するたびに文書全体をレイアウトし直していたため、大きなファイルで入力が固まっていた。
             // 必要なのはこの行の位置だけなので、この行までのレイアウトにとどめる
@@ -2106,7 +2101,7 @@ final class AnzuTextView: NSTextView {
     }
 
     /// Snaps a visual column on a specific line so it NEVER lands inside the middle of a 2-column (full-width) character!
-    func snapVisualCol(_ rawCol: Int, onLine lineIndex: Int, lines: [String]) -> Int {
+    func snapVisualCol(_ rawCol: Int, onLine lineIndex: Int, lines: DocumentLines) -> Int {
         let target = max(0, rawCol)
         guard lineIndex >= 0 && lineIndex < lines.count else { return target }
         let lineStr = lines[lineIndex]
@@ -2123,87 +2118,35 @@ final class AnzuTextView: NSTextView {
         return target
     }
 
-    private func cachedLinesAndStarts() -> (lines: [String], starts: [Int]) {
-        let ns = string as NSString
-        let len = ns.length
-        if let c = lineIndexCache, c.version == lineCacheVersion, c.length == len {
-            return (c.lines, c.starts)
-        }
-        var starts: [Int] = [0]
-        var lines: [String] = []
-        var lineStart = 0
-        var idx = 0
-        while idx < len {
-            let u = ns.character(at: idx)
-            if u == 0x000D {
-                lines.append(ns.substring(with: NSRange(location: lineStart, length: idx - lineStart)))
-                if idx + 1 < len && ns.character(at: idx + 1) == 0x000A {
-                    idx += 2
-                } else {
-                    idx += 1
-                }
-                lineStart = idx
-                starts.append(lineStart)
-                continue
-            } else if u == 0x000A {
-                lines.append(ns.substring(with: NSRange(location: lineStart, length: idx - lineStart)))
-                idx += 1
-                lineStart = idx
-                starts.append(lineStart)
-                continue
-            }
-            idx += 1
-        }
-        lines.append(lineStart < len ? ns.substring(with: NSRange(location: lineStart, length: len - lineStart)) : "")
-        lineIndexCache = (version: lineCacheVersion, length: len, lines: lines, starts: starts)
-        return (lines, starts)
-    }
-
-    private static func binarySearchLine(for utf16Offset: Int, in starts: [Int]) -> Int {
-        var lo = 0
-        var hi = starts.count - 1
-        var ans = 0
-        while lo <= hi {
-            let mid = (lo + hi) >> 1
-            if starts[mid] <= utf16Offset {
-                ans = mid
-                lo = mid + 1
-            } else {
-                hi = mid - 1
-            }
-        }
-        return ans
+    private func currentLines() -> DocumentLines {
+        return DocumentLines(text: liveText, starts: textTracker.lineIndex.starts)
     }
 
     func lineNumberAtUTF16Offset(_ offset: Int) -> Int {
         guard offset > 0 else { return 1 }
-        let starts = cachedLinesAndStarts().starts
-        return Self.binarySearchLine(for: offset, in: starts) + 1
+        return textTracker.lineIndex.lineIndex(at: offset) + 1
     }
 
     func currentCursorLineAndColumn() -> (line: Int, col: Int) {
         if let bc = boxCursor {
             return (bc.line + 1, bc.col)
         }
-        let ns = string as NSString
-        let loc = min(selectedRange().location, ns.length)
-        let indexed = cachedLinesAndStarts()
-        let lineIdx = Self.binarySearchLine(for: loc, in: indexed.starts)
-        let lineStart = indexed.starts[lineIdx]
-        let utf16Delta = max(0, min(loc - lineStart, (indexed.lines[lineIdx] as NSString).length))
-        let prefixInLine = utf16Delta > 0 ? (indexed.lines[lineIdx] as NSString).substring(to: utf16Delta) : ""
+        let lines = currentLines()
+        let loc = min(selectedRange().location, lines.text.length)
+        let lineIdx = textTracker.lineIndex.lineIndex(at: loc)
+        let lineStr = lines[lineIdx] as NSString
+        let prefixInLine = lineStr.substring(to: max(0, min(loc - lines.starts[lineIdx], lineStr.length)))
         let col = EastAsianWidth.visualColumn(in: prefixInLine, upToCharOffset: prefixInLine.count)
         return (lineIdx + 1, col)
     }
 
     func currentCursorPixelX() -> CGFloat {
         let pos = currentCursorLineAndColumn()
-        let indexed = cachedLinesAndStarts()
-        return pixelXFor(lineIndex: pos.line - 1, visualCol: pos.col, lines: indexed.lines, starts: indexed.starts)
+        return pixelXFor(lineIndex: pos.line - 1, visualCol: pos.col, lines: currentLines())
     }
 
     func charHexUnderCursor() -> String {
-        let ns = string as NSString
+        let ns = liveText
         let loc = selectedRange().location
         guard loc >= 0 && loc < ns.length else { return "[EOF]" }
         let r = ns.rangeOfComposedCharacterSequence(at: loc)
@@ -2217,10 +2160,27 @@ final class AnzuTextView: NSTextView {
     override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting stillSelectingFlag: Bool) {
         super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelectingFlag)
         needsDisplay = true
-        notifyCursor()
+        // 文字の挿入中 (NSTextStorage の編集処理の途中) にも呼ばれる。そこで文字の位置を調べると、
+        // 編集箇所より後ろのレイアウトがすべてやり直しになるため、編集が終わってから知らせる
+        if textStorage?.editedMask.contains(.editedCharacters) == true {
+            cursorNotificationPending = true
+            DispatchQueue.main.async { [weak self] in self?.flushCursorNotification() }
+        } else {
+            notifyCursor()
+        }
+    }
+
+    override func didChangeText() {
+        super.didChangeText()
+        flushCursorNotification()
+    }
+
+    private func flushCursorNotification() {
+        if cursorNotificationPending { notifyCursor() }
     }
 
     func notifyCursor() {
+        cursorNotificationPending = false
         let pos = currentCursorLineAndColumn()
         let selCount: Int
         if let box = boxSelection?.normalized {
@@ -2234,40 +2194,27 @@ final class AnzuTextView: NSTextView {
     }
 
     private func lineStartOffsets() -> [Int] {
-        return cachedLinesAndStarts().starts
+        return textTracker.lineIndex.starts
     }
 
     /// Maps mouse click/drag point to exact (line, visualCol) using real character widths so full-width characters never split mid-glyph!
     private func lineAndVisualCol(at point: NSPoint) -> (line: Int, col: Int) {
         let hw = unitCharWidth()
-        let indexed = cachedLinesAndStarts()
-        let lines = indexed.lines
-        let starts = indexed.starts
-        guard let lm = layoutManager else { return (0, 0) }
+        let lines = currentLines()
+        guard let lm = layoutManager, let tc = textContainer else { return (0, 0) }
         let containerPt = NSPoint(x: max(0, point.x - textOriginLeftX()),
                                   y: max(0, point.y - textContainerInset.height))
-        let nsStr = string as NSString
+        let nsStr = liveText
         let lineH = editorLineHeight
 
         var foundLine = max(0, min(lines.count - 1, Int(floor(containerPt.y / max(1, lineH)))))
         if nsStr.length > 0 {
-            for row in 0..<starts.count {
-                let off = starts[row]
-                if off < nsStr.length {
-                    let gIdx = lm.glyphIndexForCharacter(at: off)
-                    let frag = lm.lineFragmentRect(forGlyphAt: gIdx, effectiveRange: nil)
-                    if containerPt.y >= frag.minY && containerPt.y <= frag.maxY {
-                        foundLine = row
-                        break
-                    } else if containerPt.y > frag.maxY {
-                        foundLine = row
-                    }
-                } else if row == starts.count - 1 {
-                    let extra = lm.extraLineFragmentRect
-                    if extra.height > 0 && containerPt.y >= extra.minY {
-                        foundLine = row
-                    }
-                }
+            let extra = lm.extraLineFragmentRect
+            if extra.height > 0 && containerPt.y >= extra.minY {
+                foundLine = lines.count - 1
+            } else {
+                let gIdx = lm.glyphIndex(for: containerPt, in: tc)
+                foundLine = textTracker.lineIndex.lineIndex(at: lm.characterIndexForGlyph(at: gIdx))
             }
         }
         foundLine = max(0, min(lines.count - 1, foundLine))
@@ -2381,7 +2328,7 @@ final class AnzuTextView: NSTextView {
             }
             let starts = lineStartOffsets()
             if gridPos.line < starts.count {
-                let safeOff = min(starts[gridPos.line], (string as NSString).length)
+                let safeOff = min(starts[gridPos.line], liveText.length)
                 super.setSelectedRanges([NSValue(range: NSRange(location: safeOff, length: 0))], affinity: .downstream, stillSelecting: false)
             }
             notifyCursor()
@@ -2419,7 +2366,7 @@ final class AnzuTextView: NSTextView {
             if boxAnchor == nil {
                 let start = dragStartGridPos ?? cur
                 boxAnchor = start
-                let safeLoc = min(selectedRange().location, (string as NSString).length)
+                let safeLoc = min(selectedRange().location, liveText.length)
                 super.setSelectedRanges([NSValue(range: NSRange(location: safeLoc, length: 0))], affinity: .downstream, stillSelecting: false)
             }
             if let anchor = boxAnchor {
@@ -2512,7 +2459,7 @@ final class AnzuTextView: NSTextView {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if (flags.contains(.option) && flags.contains(.shift)) || (boxModeEnabled && flags.contains(.shift)) {
             if [123, 124, 125, 126].contains(event.keyCode) {
-                let lines = string.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+                let lines = currentLines()
                 let totalLines = max(1, lines.count)
                 if boxAnchor == nil {
                     let pos = currentCursorLineAndColumn()
@@ -3099,30 +3046,34 @@ final class AnzuTextView: NSTextView {
         return m
     }
 
+    /// 指定した範囲に表示されている文字の範囲 (その手前までのレイアウトだけで求める)
+    private func visibleCharacterRange(in rect: NSRect) -> NSRange {
+        guard let lm = layoutManager, let tc = textContainer else { return NSRange() }
+        let containerRect = rect.offsetBy(dx: -textContainerInset.width, dy: -textContainerInset.height)
+        return lm.characterRange(forGlyphRange: lm.glyphRange(forBoundingRect: containerRect, in: tc), actualGlyphRange: nil)
+    }
+
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
         let prefs = PreferencesManager.shared.prefs
         let cw = unitCharWidth()
         guard let lm = layoutManager else { return }
-        let nsStr = string as NSString
+        let nsStr = liveText
 
         let bmSpec = prefs.spec(for: .bookmarkLine)
         if bmSpec.visible, let bookmarks = activeTab?.bookmarkedLines, !bookmarks.isEmpty, nsStr.length > 0 {
             bmSpec.bg.nsColor.setFill()
-            var lineNo = 1
-            var idx = 0
-            while idx < nsStr.length {
-                let lr = nsStr.lineRange(for: NSRange(location: idx, length: 0))
-                if bookmarks.contains(lineNo) {
-                    let gIdx = lm.glyphIndexForCharacter(at: lr.location)
-                    var frag = lm.lineFragmentRect(forGlyphAt: gIdx, effectiveRange: nil)
-                    frag.origin.y += textContainerInset.height
-                    frag.origin.x = 0
-                    frag.size.width = bounds.width
-                    frag.fill()
-                }
-                lineNo += 1
-                idx = NSMaxRange(lr)
+            let starts = lineStartOffsets()
+            let shown = visibleCharacterRange(in: rect)
+            for lineNo in bookmarks where lineNo >= 1 && lineNo <= starts.count {
+                let off = starts[lineNo - 1]
+                guard off < nsStr.length, NSLocationInRange(off, shown) else { continue }
+                let gIdx = lm.glyphIndexForCharacter(at: off)
+                var frag = lm.lineFragmentRect(forGlyphAt: gIdx, effectiveRange: nil)
+                frag.origin.y += textContainerInset.height
+                frag.origin.x = 0
+                frag.size.width = bounds.width
+                frag.fill()
             }
         }
 
@@ -3183,8 +3134,8 @@ final class AnzuTextView: NSTextView {
         // Uses a unified virtual-column grid across all selected rows (so empty/short lines never produce jagged steps),
         // while snapping full-width characters cleanly so no glyph is ever cut in half!
         if let box = boxSelection?.normalized {
-            let lines = string.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
-            let starts = lineStartOffsets()
+            let lines = currentLines()
+            let starts = lines.starts
             let lineH = editorLineHeight
             let fillCol = NSColor(srgbRed: 0.20, green: 0.54, blue: 0.96, alpha: 0.25)
             let borderCol = NSColor(srgbRed: 0.16, green: 0.46, blue: 0.90, alpha: 0.90)
@@ -3197,12 +3148,12 @@ final class AnzuTextView: NSTextView {
             if anchorRow >= 0 && anchorRow < lines.count {
                 let sCol = snapVisualCol(box.startCol, onLine: anchorRow, lines: lines)
                 let eCol = snapVisualCol(box.endCol, onLine: anchorRow, lines: lines)
-                unifiedStartX = pixelXFor(lineIndex: anchorRow, visualCol: sCol, lines: lines, starts: starts)
-                unifiedEndX = pixelXFor(lineIndex: anchorRow, visualCol: eCol, lines: lines, starts: starts)
+                unifiedStartX = pixelXFor(lineIndex: anchorRow, visualCol: sCol, lines: lines)
+                unifiedEndX = pixelXFor(lineIndex: anchorRow, visualCol: eCol, lines: lines)
             }
             if cursorRow >= 0 && cursorRow < lines.count {
                 let cEndCol = snapVisualCol(box.endCol, onLine: cursorRow, lines: lines)
-                let cEndX = pixelXFor(lineIndex: cursorRow, visualCol: cEndCol, lines: lines, starts: starts)
+                let cEndX = pixelXFor(lineIndex: cursorRow, visualCol: cEndCol, lines: lines)
                 if box.endCol > box.startCol {
                     unifiedEndX = max(unifiedEndX, cEndX)
                 }
@@ -3210,7 +3161,7 @@ final class AnzuTextView: NSTextView {
 
             let activeCol = boxCursor?.col ?? box.endCol
             let unifiedCaretX = (cursorRow >= 0 && cursorRow < lines.count)
-                ? pixelXFor(lineIndex: cursorRow, visualCol: snapVisualCol(activeCol, onLine: cursorRow, lines: lines), lines: lines, starts: starts)
+                ? pixelXFor(lineIndex: cursorRow, visualCol: snapVisualCol(activeCol, onLine: cursorRow, lines: lines), lines: lines)
                 : (textOriginLeftX() + CGFloat(activeCol) * cw)
 
             let firstRow = box.startLine
@@ -3267,7 +3218,7 @@ final class AnzuTextView: NSTextView {
     private func drawInvisibleMarks(in dirtyRect: NSRect) {
         let prefs = PreferencesManager.shared.prefs
         guard let lm = layoutManager, let tc = textContainer else { return }
-        let nsStr = string as NSString
+        let nsStr = liveText
         let ptSize = max(8.0, editorFont.pointSize * 0.84)
 
         let fwSpec = prefs.spec(for: .fullSpace)
@@ -3287,15 +3238,22 @@ final class AnzuTextView: NSTextView {
         let hwY = markY("･", hwAttrs)
         let tabY = markY("→", tabAttrs)
         let nlY = markY("↓", nlAttrs)
+        var reachesEnd = false
 
         if nsStr.length > 0 {
             let glyphRange = lm.glyphRange(forBoundingRect: dirtyRect, in: tc)
             let charRange = lm.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
             let end = min(nsStr.length, NSMaxRange(charRange))
+            reachesEnd = (end == nsStr.length)
 
             var idx = charRange.location
             while idx < end {
                 let u = nsStr.character(at: idx)
+                // 記号を描く文字だけ位置を調べる (全部の文字で調べると、1 画面分でも時間がかかる)
+                guard u == 0x3000 || u == 0x0020 || u == 0x0009 || u == 0x000D || u == 0x000A else {
+                    idx += 1
+                    continue
+                }
                 let gIdx = lm.glyphIndexForCharacter(at: idx)
                 let frag = lm.lineFragmentRect(forGlyphAt: gIdx, effectiveRange: nil)
                 let loc = lm.location(forGlyphAt: gIdx)
@@ -3351,7 +3309,8 @@ final class AnzuTextView: NSTextView {
                 if extraRect.height > 0 {
                     let yOff = extraRect.origin.y + textContainerInset.height + max(0, (extraRect.height - badgeSize.height) * 0.5)
                     ("[EOF]" as NSString).draw(at: NSPoint(x: leftStart, y: yOff), withAttributes: eofAttrs)
-                } else {
+                } else if reachesEnd {
+                    // 末尾が見えているときだけ描く (見えていない末尾の位置を求めると、文書全体のレイアウトが必要になる)
                     // Place [EOF] strictly AFTER the full rendered width (maxX) of the last character!
                     let lastCharRange = nsStr.rangeOfComposedCharacterSequence(at: nsStr.length - 1)
                     let lastGlyphRange = lm.glyphRange(forCharacterRange: lastCharRange, actualCharacterRange: nil)

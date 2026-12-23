@@ -1,0 +1,183 @@
+
+// 大きなファイルでの入力の速さを、本物の画面を使って測る。run.sh から main.swift の末尾に連結してコンパイルする。
+func log(_ s: String) {
+    FileHandle.standardError.write((s + "\n").data(using: .utf8)!)
+}
+
+final class TypingBenchmark {
+    private func makeText(bytes: Int, ext: String) -> String {
+        var out = ""
+        out.reserveCapacity(bytes + 200)
+        var n = 0
+        while out.utf8.count < bytes {
+            n += 1
+            switch ext {
+            case "csv": out += "\(n),\"株式会社サンプル\",tokyo,\(n * 37 % 9973),2026-12-23,\"備考, 引用符つき\"\n"
+            case "log": out += "2026-12-23 10:15:\(n % 60) INFO [worker-\(n % 8)] request id=\(n) path=\"/api/items/\(n % 977)\" 処理が完了しました\n"
+            default: out += "\(n): これは入力速度を測るための行です。The quick brown fox (jumps) over the lazy dog.\n"
+            }
+        }
+        return out
+    }
+
+    private func clock<T>(_ body: () -> T) -> (T, Double) {
+        let t = CFAbsoluteTimeGetCurrent()
+        let r = body()
+        return (r, (CFAbsoluteTimeGetCurrent() - t) * 1000)
+    }
+
+    private func settle(_ sec: Double) { RunLoop.current.run(until: Date(timeIntervalSinceNow: sec)) }
+
+    /// 1 文字入れて、画面に出るまでの時間 (ミリ秒)
+    private func keystroke(_ wc: MainWindowController, _ s: String) -> Double {
+        let tv = wc.currentEditor
+        return clock {
+            tv.insertText(s, replacementRange: NSRange(location: NSNotFound, length: 0))
+            wc.window?.displayIfNeeded()
+            CATransaction.flush()
+        }.1
+    }
+
+    #if CHECK
+    /// 変わった行だけを更新した結果が、全体を作り直した結果と同じかを確かめる
+    func check() {
+        guard let wc = AppDelegate.shared?.windowControllers.first else { log("no window"); exit(1) }
+        PreferencesManager.shared.autoOpenCSVViewer = false
+        var failures = 0
+        func expect(_ ok: Bool, _ what: String) { if !ok { failures += 1; log("  NG: \(what)") } }
+        // 毎回同じ編集になるよう、乱数は固定の種から作る
+        var seed: UInt64 = 20261223
+        func random() -> Int {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            return Int(seed >> 33)
+        }
+        let pieces = ["a", "あ", "\n", "\r\n", "\r", "\"", "(", ")", "「」", "<b>", "-->", "<!--", "// x", "https://example.com/a", ",", "\t", "one\ntwo\r\nthree\n", "return", "😀", "[l](u)", "`c`"]
+        for ext in ["txt", "csv", "swift", "html", "md"] {
+            for size in [3_000, 70_000] {
+                for query in ["", "return", "a.?\\n"] {
+                    SearchState.shared.config.query = query
+                    SearchState.shared.config.matchMode = query.contains("\\") ? .regex : .normal
+                    SearchState.shared.config.highlightAll = true
+                    let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("anzu_check_\(size)_\(query.count).\(ext)")
+                    let base = makeText(bytes: size, ext: ext == "csv" ? "csv" : "txt")
+                    try! (ext == "html" ? "<p class=\"x\">\n" + base + "</p>\n" : base).write(to: url, atomically: true, encoding: .utf8)
+                    wc.openFile(url: url, jumpLine: nil)
+                    let tv = wc.currentEditor
+                    let storage = tv.textStorage!
+                    let name = "\(ext) \(size) [\(query)]"
+                    for step in 0..<25 {
+                        let len = storage.length
+                        if step % 8 == 7 {
+                            tv.undoManager?.undo()
+                        } else {
+                            let loc = step % 3 == 0 ? min(len, 40 + random() % 200) : random() % (len + 1)
+                            let del = step % 4 == 0 ? min(len - loc, random() % 120) : 0
+                            tv.setSelectedRange(NSRange(location: loc, length: 0))
+                            tv.breakUndoCoalescing()
+                            tv.insertText(pieces[random() % pieces.count], replacementRange: NSRange(location: loc, length: del))
+                        }
+                        let live = tv.string
+                        var fresh = LineIndex()
+                        fresh.update(text: live as NSString, editedRange: NSRange(location: 0, length: storage.length), delta: storage.length)
+                        expect(fresh.starts == tv.textTracker.lineIndex.starts, "\(name) \(step): 行の索引")
+                        expect(fresh.lineEnding == tv.textTracker.lineIndex.lineEnding, "\(name) \(step): 改行コード")
+                        expect(LineEndingOption.detectIfAny(in: live) == fresh.lineEnding, "\(name) \(step): 改行コードの判定")
+                        if step % 5 == 0 {
+                            expect(wc.activeTab.text == live, "\(name) \(step): タブの本文")
+                            expect(wc.activeTab.isDirty == (live != wc.activeTab.savedText), "\(name) \(step): 未保存の印")
+                        }
+                        if step % 6 == 5 {
+                            settle(0.5)
+                            let partial = NSAttributedString(attributedString: storage)
+                            tv.onFunctionKeyPressed?(5, [])
+                            var at = 0
+                            var same = true
+                            while same && at < partial.length {
+                                var r1 = NSRange(), r2 = NSRange()
+                                let a = partial.attributes(at: at, effectiveRange: &r1), b = storage.attributes(at: at, effectiveRange: &r2)
+                                if !(a as NSDictionary).isEqual(to: b) {
+                                    same = false
+                                    let ctx = (live as NSString).substring(with: NSRange(location: max(0, at - 10), length: min(20, partial.length - max(0, at - 10))))
+                                    expect(false, "\(name) \(step): 色付け at \(at) \(ctx.debugDescription) \(a.keys.count) \(b.keys.count)")
+                                }
+                                at = min(NSMaxRange(r1), NSMaxRange(r2))
+                            }
+                        }
+                    }
+                    let edited = tv.string
+                    wc.newTabAction()
+                    wc.selectTab(at: wc.tabs.count - 2)
+                    expect(wc.currentEditor.string == edited, "\(name): タブを切り替えて戻った後の本文")
+                    // 元に戻し切ると未保存の印が消える
+                    while tv.undoManager?.canUndo == true { tv.undoManager?.undo() }
+                    expect(tv.string == wc.activeTab.savedText && !wc.activeTab.isDirty, "\(name): すべて取り消した後")
+                    for t in wc.tabs { t.markSaved() }
+                }
+            }
+            log("  \(ext): 確認済み")
+        }
+        SearchState.shared.config.query = ""
+        log(failures == 0 ? "すべて一致" : "\(failures) 件の不一致")
+        exit(failures == 0 ? 0 : 1)
+    }
+    #endif
+
+    func run() {
+        // 引数で渡すと AppKit がファイルとして開こうとするため、環境変数で受け取る
+        let cases = (ProcessInfo.processInfo.environment["CASES"] ?? "").components(separatedBy: " ")
+        #if CHECK
+        if cases == ["check"] { check() }
+        #endif
+        guard let wc = AppDelegate.shared?.windowControllers.first else { log("no window"); exit(1) }
+        PreferencesManager.shared.autoOpenCSVViewer = false
+        settle(1)
+        for c in cases {
+            let parts = c.components(separatedBy: ":")
+            guard parts.count == 2, let mb = Int(parts[0]) else { log("指定が正しくありません: \(c)"); exit(1) }
+            let ext = parts[1]
+            let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("anzu_bench_\(mb).\(ext)")
+            try! makeText(bytes: mb * 1_000_000, ext: ext).write(to: url, atomically: true, encoding: .utf8)
+            log("== \(mb)MB .\(ext)")
+            let open = clock { wc.openFile(url: url, jumpLine: nil); wc.window?.displayIfNeeded(); CATransaction.flush() }.1
+            log(String(format: "  開く: %.0f ms", open))
+            let tv = wc.currentEditor
+            let len = { (tv.string as NSString).length }
+            for (name, pos) in [("末尾(初回)", 1.0), ("末尾", 1.0), ("中央", 0.5), ("先頭", 0.0)] {
+                var loc = Int(Double(len()) * pos)
+                if pos == 0.5 { loc = (tv.string as NSString).lineRange(for: NSRange(location: loc, length: 0)).location + 5 }
+                let move = clock {
+                    tv.setSelectedRange(NSRange(location: loc, length: 0))
+                    tv.scrollRangeToVisible(NSRange(location: loc, length: 0))
+                    wc.window?.displayIfNeeded()
+                    CATransaction.flush()
+                }.1
+                if name != "末尾(初回)" { settle(1.0); _ = keystroke(wc, "x"); settle(0.3) }
+                let reps = name == "末尾(初回)" ? 1 : 10
+                var times: [Double] = []
+                for i in 0..<reps {
+                    times.append(keystroke(wc, i % 2 == 0 ? "a" : "あ"))
+                    // 1 文字に数秒かかる版でも、計測が長くなりすぎないようにする
+                    if times.reduce(0, +) > 6000 { break }
+                    settle(0.02)
+                }
+                let sorted = times.sorted()
+                log(String(format: "  %@: 1文字 中央値 %.1f ms / 最大 %.1f ms (移動 %.0f ms)", name, sorted[sorted.count / 2], sorted.last!, move))
+            }
+            tv.undoManager?.removeAllActions()
+            wc.activeTab.markSaved()
+        }
+        exit(0)
+    }
+}
+
+final class BenchDelegateHook {
+    static func start() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { TypingBenchmark().run() }
+    }
+}
+BenchDelegateHook.start()
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.setActivationPolicy(.regular)
+app.run()

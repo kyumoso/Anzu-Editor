@@ -52,6 +52,9 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
 
     // Shared TextStorage + Primary (Top) & Split (Bottom) Editor Views
     private var sharedTextStorage: NSTextStorage!
+    private let textTracker = TextTracker()
+    /// 大きなファイルで、行をまたぐ色付けとプレビューを入力が落ち着くまで待つためのタイマー
+    private var deferredRefreshTimer: Timer?
     private let gutterView = LineNumberGutterView()
     private let editorScroll = NSScrollView()
     private var textView: AnzuTextView!
@@ -362,6 +365,7 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
         tv.isAutomaticSpellingCorrectionEnabled = false
         tv.textContainerInset = NSSize(width: 6, height: 6)
         tv.delegate = self
+        tv.textTracker = textTracker
 
         tv.onBecameFocused = { [weak self] in
             guard let self = self else { return }
@@ -409,6 +413,8 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
 
     private func setupTextSystem() {
         sharedTextStorage = NSTextStorage()
+
+        sharedTextStorage.delegate = textTracker
 
         // Top (Primary) Layout Manager & Container
         let topLM = FixedLineLayoutManager()
@@ -908,6 +914,7 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
     func selectTab(at index: Int) {
         guard index >= 0 && index < tabs.count else { return }
         rememberViewState()
+        textView.activeTab?.detachFromEditor()
         activeTabIndex = index
         let tab = tabs[index]
         let prefs = PreferencesManager.shared.prefs
@@ -964,8 +971,6 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
 
         applyWrapMode(tab.wrapLines)
         textView.string = tab.text
-        textView.invalidateLineCache()
-        splitTextView.invalidateLineCache()
         encodingPopup.selectItem(withTitle: tab.encoding.rawValue)
         lineEndingPopup.selectItem(withTitle: (tab.lineEnding == .lf ? LineEndingOption.lf : LineEndingOption.crlf).rawValue)
 
@@ -1212,15 +1217,14 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
 
     private func syncEditorToActiveTab() {
         guard !tabs.isEmpty else { return }
-        let wasDirty = activeTab.isDirty
-        activeTab.text = textView.string
-        if let detected = LineEndingOption.detectIfAny(in: activeTab.text) {
+        activeTab.noteEdited(in: sharedTextStorage, lineCount: textTracker.lineIndex.lineCount)
+        if let detected = textTracker.lineIndex.lineEnding {
             activeTab.lineEnding = detected
             if activeTab.lineEnding != .mixed {
                 lineEndingPopup.selectItem(withTitle: activeTab.lineEnding.rawValue)
             }
         }
-        refreshHighlightingAndPreview()
+        refreshAfterEdit()
         if csvTableVisible {
             csvTableView?.loadDocument(
                 text: activeTab.text,
@@ -1235,15 +1239,49 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
         splitGutterView.needsDisplay = true
         textView.needsDisplay = true
         if splitEditorVisible { splitTextView.needsDisplay = true }
-        if wasDirty != activeTab.isDirty {
+        let pathInfo = activeTab.fileURL?.path ?? activeTab.title
+        let newTitle = "\(activeTab.isDirty ? "* " : "")\(pathInfo) — Anzu Editor"
+        if window?.title != newTitle {
             tabBar.reload(tabs: tabs, activeIndex: activeTabIndex)
-            let pathInfo = activeTab.fileURL?.path ?? activeTab.title
-            window?.title = "\(activeTab.isDirty ? "* " : "")\(pathInfo) — Anzu Editor"
+            window?.title = newTitle
+        }
+    }
+
+    /// 入力のたびに呼ばれる。変わった行だけをその場で色付けし、時間のかかる処理は入力が落ち着いてから行う
+    private func refreshAfterEdit() {
+        guard let edited = textTracker.takePendingRange() else { return }
+        let highlighted = SyntaxHighlighter.highlightEdited(
+            textStorage: sharedTextStorage,
+            editedRange: edited,
+            fileURL: activeTab.fileURL,
+            rainbowCSV: activeTab.rainbowCSV,
+            selectedRange: currentEditor.selectedRange(),
+            fontSizeOverride: effectiveFontSize()
+        )
+        let previewIsSlow = previewVisible && sharedTextStorage.length > 200_000
+        if previewVisible && !previewIsSlow { refreshPreview() }
+        deferredRefreshTimer?.invalidate()
+        deferredRefreshTimer = nil
+        if !highlighted || previewIsSlow {
+            deferredRefreshTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { [weak self] _ in
+                guard let self = self, !self.tabs.isEmpty else { return }
+                if !highlighted {
+                    SyntaxHighlighter.highlightMultiline(
+                        textStorage: self.sharedTextStorage,
+                        fileURL: self.activeTab.fileURL,
+                        rainbowCSV: self.activeTab.rainbowCSV,
+                        selectedRange: self.currentEditor.selectedRange(),
+                        fontSizeOverride: self.effectiveFontSize()
+                    )
+                }
+                if previewIsSlow && self.previewVisible { self.refreshPreview() }
+            }
         }
     }
 
     private func refreshHighlightingOnly() {
         guard let storage = sharedTextStorage else { return }
+        _ = textTracker.takePendingRange()
         SyntaxHighlighter.highlight(
             textStorage: storage,
             fileURL: activeTab.fileURL,
@@ -1264,10 +1302,12 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
 
     private func refreshHighlightingAndPreview() {
         refreshHighlightingOnly()
-        if previewVisible {
-            let html = PreviewRenderer.renderHTML(for: activeTab.text, fileURL: activeTab.fileURL, mobileWidth: previewMobileMode)
-            ensureWebView().loadHTMLString(html, baseURL: activeTab.fileURL?.deletingLastPathComponent())
-        }
+        if previewVisible { refreshPreview() }
+    }
+
+    private func refreshPreview() {
+        let html = PreviewRenderer.renderHTML(for: activeTab.text, fileURL: activeTab.fileURL, mobileWidth: previewMobileMode)
+        ensureWebView().loadHTMLString(html, baseURL: activeTab.fileURL?.deletingLastPathComponent())
     }
 
     @objc private func editorDidScroll() {
@@ -1486,8 +1526,6 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
         let savedTopScroll = editorScroll.contentView.bounds.origin
         if changedText {
             textView.string = decoded
-            textView.invalidateLineCache()
-            splitTextView.invalidateLineCache()
             refreshHighlightingAndPreview()
             layoutAllSubviews()
         }
@@ -1894,8 +1932,6 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
                 storage.append(attrChunk)
                 storage.endEditing()
 
-                self.textView.invalidateLineCache()
-                self.splitTextView.invalidateLineCache()
                 self.gutterView.needsDisplay = true
                 if self.splitEditorVisible { self.splitGutterView.needsDisplay = true }
 
@@ -2358,8 +2394,6 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
                 textView.undoManager?.setActionName("改行コードの統一")
                 textView.breakUndoCoalescing()
                 tab.text = finalStr
-                textView.invalidateLineCache()
-                splitTextView.invalidateLineCache()
                 let len = (finalStr as NSString).length
                 let loc = min(newStart, len)
                 textView.setSelectedRange(NSRange(location: loc, length: max(0, min(newEnd, len) - loc)))

@@ -605,16 +605,33 @@ final class DocumentTab {
     let id = UUID()
     var title: String
     var fileURL: URL?
+    /// 本文。画面で編集中のタブでは、大きなファイルで 1 文字ごとに全文を写さずに済むよう、読まれたときに画面側から取り出す
     var text: String {
-        didSet {
-            cachedLineCount = DocumentTab.countLines(in: text)
+        get {
+            if let storage = editingStorage {
+                storedText = String(storage.mutableString)
+                editingStorage = nil
+            }
+            return storedText
+        }
+        set {
+            editingStorage = nil
+            storedText = newValue
+            cachedLineCount = DocumentTab.countLines(in: newValue)
             contentRevision &+= 1
         }
     }
+    private var storedText: String
+    /// storedText より新しい本文を持つ画面側のバッファ (storedText が最新なら nil)
+    private var editingStorage: NSTextStorage?
     private(set) var cachedLineCount: Int
     var savedText: String {
-        didSet { contentRevision &+= 1 }
+        didSet {
+            savedLength = (savedText as NSString).length
+            contentRevision &+= 1
+        }
     }
+    private var savedLength: Int
     /// v3.27.0: text か savedText が変わるたびに増える番号。自動保存で変更の有無を調べるのに使う
     private(set) var contentRevision = 0
     private var dirtyCache: (revision: Int, isDirty: Bool)?
@@ -646,10 +663,21 @@ final class DocumentTab {
     /// v3.27.0: 自動保存が数秒ごとに調べるため、本文が変わったときだけ全文を比べる
     var isDirty: Bool {
         if let cache = dirtyCache, cache.revision == contentRevision { return cache.isDirty }
-        let dirty = (text != savedText)
+        // 長さが違えば中身を比べるまでもない (入力中はほとんどこちらで決まる)
+        let dirty = (editingStorage.map { $0.length != savedLength } ?? false) || text != savedText
         dirtyCache = (contentRevision, dirty)
         return dirty
     }
+
+    /// 画面で本文が編集されたことを記録する。全文を取り出すのは text が読まれたとき
+    func noteEdited(in storage: NSTextStorage, lineCount: Int) {
+        editingStorage = storage
+        cachedLineCount = lineCount
+        contentRevision &+= 1
+    }
+
+    /// 画面側のバッファを別のタブに使う前に、編集後の本文を取り込む
+    func detachFromEditor() { _ = text }
 
     /// v3.25.4: タブを別のウィンドウへ移すときに呼ぶ。取り消し履歴の各操作は元のウィンドウのテキストビューに
     /// 結び付いているため、残したまま移すと、移動先での ⌘Z が元のウィンドウの別ファイルを書き換えてしまう
@@ -666,9 +694,10 @@ final class DocumentTab {
     init(title: String = "(無題1)", fileURL: URL? = nil, text: String = "", encoding: TextEncodingOption = PreferencesManager.shared.defaultEncoding, lineEnding: LineEndingOption = PreferencesManager.shared.defaultLineEnding, isGrepResult: Bool = false) {
         self.title = title
         self.fileURL = fileURL
-        self.text = text
+        self.storedText = text
         self.cachedLineCount = DocumentTab.countLines(in: text)
         self.savedText = text
+        self.savedLength = (text as NSString).length
         self.savedLinesSnapshot = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
         self.encoding = encoding == .autoDetect ? .utf8 : encoding
         self.lineEnding = lineEnding
