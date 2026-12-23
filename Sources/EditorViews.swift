@@ -3237,6 +3237,11 @@ final class AnzuTextView: NSTextView {
             var idx = charRange.location
             while idx < end {
                 let u = nsStr.character(at: idx)
+                // 記号を描く文字だけ位置を調べる (全部の文字で調べると、1 画面分でも時間がかかる)
+                guard u == 0x3000 || u == 0x0020 || u == 0x0009 || u == 0x000D || u == 0x000A else {
+                    idx += 1
+                    continue
+                }
                 let gIdx = lm.glyphIndexForCharacter(at: idx)
                 let frag = lm.lineFragmentRect(forGlyphAt: gIdx, effectiveRange: nil)
                 let loc = lm.location(forGlyphAt: gIdx)

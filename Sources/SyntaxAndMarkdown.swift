@@ -170,8 +170,10 @@ enum SyntaxHighlighter {
             return true
         }
         let text = textStorage.mutableString
-        let start = min(editedRange.location, text.length)
-        let lines = text.lineRange(for: NSRange(location: start, length: min(editedRange.length, text.length - start)))
+        // 改行を入れると、その後ろに残った部分も別の行になる。前後 1 文字を含めて、両側の行も対象にする
+        let start = max(0, min(editedRange.location, text.length) - 1)
+        let end = min(text.length, NSMaxRange(editedRange) + 1)
+        let lines = text.lineRange(for: NSRange(location: start, length: end - start))
         removeCursorOverlays(textStorage: textStorage)
         highlight(lines: lines, of: textStorage, fileURL: fileURL, rainbowCSV: rainbowCSV, fontSizeOverride: fontSizeOverride)
         updateCursorOverlays(textStorage: textStorage, selectedRange: selectedRange, fontSizeOverride: fontSizeOverride)

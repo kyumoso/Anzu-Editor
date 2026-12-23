@@ -131,6 +131,7 @@ final class TypingBenchmark {
         guard let wc = AppDelegate.shared?.windowControllers.first else { log("no window"); exit(1) }
         PreferencesManager.shared.autoOpenCSVViewer = false
         settle(1)
+        if ProcessInfo.processInfo.environment["NC"] != nil { wc.currentEditor.layoutManager?.allowsNonContiguousLayout = true }
         for c in cases {
             let parts = c.components(separatedBy: ":")
             guard parts.count == 2, let mb = Int(parts[0]) else { log("指定が正しくありません: \(c)"); exit(1) }
@@ -162,16 +163,18 @@ final class TypingBenchmark {
                 var times: [Double] = []
                 for i in 0..<reps {
                     times.append(keystroke(wc, i % 2 == 0 ? "a" : "あ"))
+                    // 1 文字に数秒かかる版でも、計測が長くなりすぎないようにする
+                    if times.reduce(0, +) > 6000 { break }
                     settle(0.02)
                 }
                 let sorted = times.sorted()
                 log(String(format: "  %@: 1文字 中央値 %.1f ms / 最大 %.1f ms (移動 %.0f ms)", name, sorted[sorted.count / 2], sorted.last!, move))
                 #if PROFILE
-                Prof.report(reps: reps)
+                Prof.report(reps: times.count)
                 #endif
             }
             #if PROFILE
-            if mb == 5 && ext == "txt" { sampleTyping(wc) }
+            if mb == 1 { sampleTyping(wc) }
             computeComparison(tv)
             #endif
             tv.undoManager?.removeAllActions()
