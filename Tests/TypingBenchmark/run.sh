@@ -26,4 +26,4 @@ cargo build --release --manifest-path RustGrepCore/Cargo.toml
 swiftc -swift-version 5 -Osize -whole-module-optimization -target "$(uname -m)-apple-macos13.0" -import-objc-header "$HDR" ${FLAGS[@]+"${FLAGS[@]}"} \
     "$WORK"/Sources/*.swift RustGrepCore/target/release/libanzu_grep_core.a ${LIBS[@]+"${LIBS[@]}"} \
     -framework Cocoa -framework WebKit -o "$WORK/typing_benchmark"
-"$WORK/typing_benchmark" "$@"
+CASES="$*" "$WORK/typing_benchmark"

@@ -23,4 +23,4 @@ jobs:
       - if: matrix.what == 'check'
         run: Tests/TypingBenchmark/run.sh check
       - if: always()
-        run: cut -c1-170 /tmp/anzu_sample.txt | awk 'NR<260' || true
+        run: cut -c1-170 /tmp/anzu_sample.txt | awk 'NR>20 && NR<200' || true

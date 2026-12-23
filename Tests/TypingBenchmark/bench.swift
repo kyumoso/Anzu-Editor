@@ -123,8 +123,8 @@ final class TypingBenchmark {
     #endif
 
     func run() {
-        log("開始: \(ProcessInfo.processInfo.arguments)")
-        let cases = Array(ProcessInfo.processInfo.arguments.dropFirst())
+        // 引数で渡すと AppKit がファイルとして開こうとするため、環境変数で受け取る
+        let cases = (ProcessInfo.processInfo.environment["CASES"] ?? "").components(separatedBy: " ")
         #if CHECK
         if cases == ["check"] { check() }
         #endif
@@ -187,11 +187,9 @@ final class TypingBenchmark {
     private func sampleTyping(_ wc: MainWindowController) {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
-        p.arguments = ["\(getpid())", "5", "1", "-mayDie", "-file", "/tmp/anzu_sample.txt"]
+        p.arguments = ["\(getpid())", "4", "1", "-mayDie", "-file", "/tmp/anzu_sample.txt"]
         try? p.run()
-        let end = Date(timeIntervalSinceNow: 6)
-        while Date() < end { _ = keystroke(wc, "a") }
-        p.waitUntilExit()
+        while p.isRunning { _ = keystroke(wc, "a") }
     }
 
     /// 文字の計算だけを抜き出して、今の Swift / 書き直した Swift / Rust を比べる
