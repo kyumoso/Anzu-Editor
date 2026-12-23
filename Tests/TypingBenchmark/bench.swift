@@ -138,17 +138,8 @@ final class TypingBenchmark {
             let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("anzu_bench_\(mb).\(ext)")
             try! makeText(bytes: mb * 1_000_000, ext: ext).write(to: url, atomically: true, encoding: .utf8)
             log("== \(mb)MB .\(ext)")
-            // TMP
-            let p = Process()
-            if ProcessInfo.processInfo.environment["SAMPLE"] != nil {
-                p.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
-                p.arguments = ["\(getpid())", "8", "5", "-mayDie", "-file", "/tmp/anzu_sample.txt"]
-                try? p.run()
-                settle(1)
-            }
             let open = clock { wc.openFile(url: url, jumpLine: nil); wc.window?.displayIfNeeded(); CATransaction.flush() }.1
             log(String(format: "  開く: %.0f ms", open))
-            if ProcessInfo.processInfo.environment["SAMPLE"] != nil, p.isRunning { p.waitUntilExit() }  // TMP
             let tv = wc.currentEditor
             let len = { (tv.string as NSString).length }
             for (name, pos) in [("末尾(初回)", 1.0), ("末尾", 1.0), ("中央", 0.5), ("先頭", 0.0)] {

@@ -32,6 +32,9 @@ jobs:
           cargo test --manifest-path RustGrepCore/Cargo.toml
           swiftc -swift-version 5 Sources/Updater.swift Tests/UpdaterTests/main.swift -o "$RUNNER_TEMP/updater_tests"
           "$RUNNER_TEMP/updater_tests" "dist/Anzu Editor.app"
+
+      - name: 編集のテスト
+        run: Tests/TypingBenchmark/run.sh check
           # テスト用の main.swift と組み合わせるため、本体の main.swift から起動処理だけを除く
           sed '/^let app = /,$d' Sources/main.swift > "$RUNNER_TEMP/AppDelegate.swift"
           arch="$(uname -m)"
