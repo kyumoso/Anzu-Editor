@@ -33,7 +33,7 @@ struct Prof {
     static func reset() { excl = [:] }
     static func report(reps: Int) {
         for (k, v) in excl.sorted(by: { $0.value.0 > $1.value.0 }) where v.0 * 1000 / Double(reps) > 0.3 {
-            print(String(format: "      %8.1f ms  x%.1f  %@", v.0 * 1000 / Double(reps), Double(v.1) / Double(reps), k))
+            log(String(format: "      %8.1f ms  x%.1f  %@", v.0 * 1000 / Double(reps), Double(v.1) / Double(reps), k))
         }
     }
 }

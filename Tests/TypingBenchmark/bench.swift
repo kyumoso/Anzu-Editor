@@ -1,5 +1,9 @@
 
 // 大きなファイルでの入力の速さを、本物の画面を使って測る。run.sh から main.swift の末尾に連結してコンパイルする。
+func log(_ s: String) {
+    FileHandle.standardError.write((s + "\n").data(using: .utf8)!)
+}
+
 final class TypingBenchmark {
     private func makeText(bytes: Int, ext: String) -> String {
         var out = ""
@@ -37,11 +41,16 @@ final class TypingBenchmark {
     #if CHECK
     /// 変わった行だけを更新した結果が、全体を作り直した結果と同じかを確かめる
     func check() {
-        guard let wc = AppDelegate.shared?.windowControllers.first else { print("no window"); exit(1) }
+        guard let wc = AppDelegate.shared?.windowControllers.first else { log("no window"); exit(1) }
         PreferencesManager.shared.autoOpenCSVViewer = false
         var failures = 0
-        func expect(_ ok: Bool, _ what: String) { if !ok { failures += 1; print("  NG: \(what)") } }
-        srandom(20261223)
+        func expect(_ ok: Bool, _ what: String) { if !ok { failures += 1; log("  NG: \(what)") } }
+        // 毎回同じ編集になるよう、乱数は固定の種から作る
+        var seed: UInt64 = 20261223
+        func random() -> Int {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            return Int(seed >> 33)
+        }
         let pieces = ["a", "あ", "\n", "\r\n", "\r", "\"", "(", ")", "「」", "<b>", "-->", "<!--", "// x", "https://example.com/a", ",", "\t", "one\ntwo\r\nthree\n", "return", "😀", "[l](u)", "`c`"]
         for ext in ["txt", "csv", "swift", "html", "md"] {
             for size in [3_000, 70_000] {
@@ -61,11 +70,11 @@ final class TypingBenchmark {
                         if step % 8 == 7 {
                             tv.undoManager?.undo()
                         } else {
-                            let loc = step % 3 == 0 ? min(len, 40 + Int(random()) % 200) : Int(random()) % (len + 1)
-                            let del = step % 4 == 0 ? min(len - loc, Int(random()) % 120) : 0
+                            let loc = step % 3 == 0 ? min(len, 40 + random() % 200) : random() % (len + 1)
+                            let del = step % 4 == 0 ? min(len - loc, random() % 120) : 0
                             tv.setSelectedRange(NSRange(location: loc, length: 0))
                             tv.breakUndoCoalescing()
-                            tv.insertText(pieces[Int(random()) % pieces.count], replacementRange: NSRange(location: loc, length: del))
+                            tv.insertText(pieces[random() % pieces.count], replacementRange: NSRange(location: loc, length: del))
                         }
                         let live = tv.string
                         var fresh = LineIndex()
@@ -105,33 +114,33 @@ final class TypingBenchmark {
                     for t in wc.tabs { t.markSaved() }
                 }
             }
-            print("  \(ext): 確認済み")
+            log("  \(ext): 確認済み")
         }
         SearchState.shared.config.query = ""
-        print(failures == 0 ? "すべて一致" : "\(failures) 件の不一致")
+        log(failures == 0 ? "すべて一致" : "\(failures) 件の不一致")
         exit(failures == 0 ? 0 : 1)
     }
     #endif
 
     func run() {
-        setvbuf(stdout, nil, _IOLBF, 0)
+        log("開始: \(ProcessInfo.processInfo.arguments)")
         var cases = Array(ProcessInfo.processInfo.arguments.dropFirst())
         #if CHECK
         if cases == ["check"] { check() }
         #endif
         if cases.isEmpty { cases = ["1:txt", "5:txt", "5:log", "5:csv"] }
-        guard let wc = AppDelegate.shared?.windowControllers.first else { print("no window"); exit(1) }
+        guard let wc = AppDelegate.shared?.windowControllers.first else { log("no window"); exit(1) }
         PreferencesManager.shared.autoOpenCSVViewer = false
         settle(1)
         for c in cases {
             let parts = c.components(separatedBy: ":")
-            guard parts.count == 2, let mb = Int(parts[0]) else { print("指定が正しくありません: \(c)"); exit(1) }
+            guard parts.count == 2, let mb = Int(parts[0]) else { log("指定が正しくありません: \(c)"); exit(1) }
             let ext = parts[1]
             let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("anzu_bench_\(mb).\(ext)")
             try! makeText(bytes: mb * 1_000_000, ext: ext).write(to: url, atomically: true, encoding: .utf8)
-            print("== \(mb)MB .\(ext)")
+            log("== \(mb)MB .\(ext)")
             let open = clock { wc.openFile(url: url, jumpLine: nil); wc.window?.displayIfNeeded(); CATransaction.flush() }.1
-            print(String(format: "  開く: %.0f ms", open))
+            log(String(format: "  開く: %.0f ms", open))
             let tv = wc.currentEditor
             #if PROFILE
             Prof.reset()
@@ -157,7 +166,7 @@ final class TypingBenchmark {
                     settle(0.02)
                 }
                 let sorted = times.sorted()
-                print(String(format: "  %@: 1文字 中央値 %.1f ms / 最大 %.1f ms (移動 %.0f ms)", name, sorted[sorted.count / 2], sorted.last!, move))
+                log(String(format: "  %@: 1文字 中央値 %.1f ms / 最大 %.1f ms (移動 %.0f ms)", name, sorted[sorted.count / 2], sorted.last!, move))
                 #if PROFILE
                 Prof.report(reps: reps)
                 #endif
@@ -169,7 +178,6 @@ final class TypingBenchmark {
             tv.undoManager?.removeAllActions()
             wc.activeTab.markSaved()
         }
-        fflush(stdout)
         exit(0)
     }
 
@@ -202,7 +210,7 @@ final class TypingBenchmark {
         #endif
         let str = tv.string
         let utf8 = med { _ = LineEndingOption.detectIfAny(in: str) }
-        print(String(format: "  [計算だけの比較] 行の索引(現行) %.1f / 改行判定(現行) %.1f / 本文コピー %.1f / 改行走査 Swift書き直し %.2f / 改行走査 Rust %.2f ms (%d=%d)", now, utf8, copy, swiftFast, rust, c1, c2))
+        log(String(format: "  [計算だけの比較] 行の索引(現行) %.1f / 改行判定(現行) %.1f / 本文コピー %.1f / 改行走査 Swift書き直し %.2f / 改行走査 Rust %.2f ms (%d=%d)", now, utf8, copy, swiftFast, rust, c1, c2))
     }
     #endif
 }
@@ -212,6 +220,7 @@ final class BenchDelegateHook {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { TypingBenchmark().run() }
     }
 }
+atexit { FileHandle.standardError.write((Thread.callStackSymbols.joined(separator: "\n") + "\n").data(using: .utf8)!) }
 BenchDelegateHook.start()
 let app = NSApplication.shared
 let delegate = AppDelegate()

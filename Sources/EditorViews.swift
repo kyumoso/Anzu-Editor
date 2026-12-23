@@ -2448,7 +2448,7 @@ final class AnzuTextView: NSTextView {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if (flags.contains(.option) && flags.contains(.shift)) || (boxModeEnabled && flags.contains(.shift)) {
             if [123, 124, 125, 126].contains(event.keyCode) {
-                let lines = string.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+                let lines = currentLines()
                 let totalLines = max(1, lines.count)
                 if boxAnchor == nil {
                     let pos = currentCursorLineAndColumn()
