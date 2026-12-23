@@ -21,6 +21,7 @@ typedef struct {
     int32_t output_style;         // 0=matchingLines, 1=matchedPartsOnly, 2=fileNamesOnly
     bool skip_binary;
     uint64_t max_file_size_bytes;
+    uint32_t context_lines;       // 一致行の前後に表示する行数 (output_style=0 のときだけ有効、0=なし)
 } AnzuGrepConfig;
 
 typedef struct {

@@ -37,6 +37,14 @@ jobs:
           "$RUNNER_TEMP/updater_tests" "dist/Anzu Editor.app"
           swiftc -swift-version 5 Sources/PrintSupport.swift Tests/PrintTests/main.swift -o "$RUNNER_TEMP/print_tests"
           "$RUNNER_TEMP/print_tests" "$RUNNER_TEMP/print_sample.pdf"
+          # テスト用の main.swift と組み合わせるため、本体の main.swift から起動処理だけを除く
+          sed '/^let app = /,$d' Sources/main.swift > "$RUNNER_TEMP/AppDelegate.swift"
+          arch="$(uname -m)"
+          swiftc -swift-version 5 -import-objc-header RustGrepCore/anzu_grep_core.h \
+            $(ls Sources/*.swift | grep -v '/main.swift$') "$RUNNER_TEMP/AppDelegate.swift" Tests/GrepTests/main.swift \
+            "RustGrepCore/target/${arch/arm64/aarch64}-apple-darwin/release/libanzu_grep_core.a" \
+            -framework Cocoa -framework WebKit -o "$RUNNER_TEMP/grep_tests"
+          "$RUNNER_TEMP/grep_tests"
 
       - name: 起動確認
         run: |
