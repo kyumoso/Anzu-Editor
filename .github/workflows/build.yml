@@ -11,9 +11,8 @@ permissions:
 
 jobs:
   build:
-    # NSGlassEffectView のコンパイルに macOS 26 SDK が必要。
     # Apple シリコンの macos-26 は混雑時に割り当てられず、15 分ほどで打ち切られるため Intel を使う
-    runs-on: macos-26-intel
+    runs-on: macos-15-intel
     timeout-minutes: 30
     permissions:
       contents: write
@@ -21,6 +20,9 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+
+      - name: macOS 26 SDK を選ぶ (NSGlassEffectView のコンパイルに必要)
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
 
       - name: Rust のターゲットを追加
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
