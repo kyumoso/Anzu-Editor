@@ -231,7 +231,12 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
 
     func windowDidBecomeKey(_ notification: Notification) {
         AppDelegate.shared?.activeMainWindowController = self
-        checkExternalFileModifications()
+        // v3.27.0: ダイアログを閉じた瞬間にここへ来ると、続けて出す確認ダイアログがすぐに閉じて
+        // 「現在の内容を維持」を選んだことになる。前のダイアログが終わってから (通常モードに戻ってから) 確認する
+        RunLoop.main.perform(inModes: [.default]) { [weak self] in
+            guard let self = self, self.window?.isKeyWindow == true else { return }
+            self.checkExternalFileModifications()
+        }
     }
 
     func windowDidResignKey(_ notification: Notification) {

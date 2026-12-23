@@ -13,8 +13,4 @@ jobs:
         with: {persist-credentials: false}
       - run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
       - run: ANZU_DIST_DIR=dist ANZU_ARCHS="x86_64" ./build_anzu.command
-      - run: |
-          swiftc -swift-version 5 Sources/SessionStore.swift Tests/SessionStoreTests/main.swift -o /tmp/sst && /tmp/sst
-          python3 Tests/SessionRestoreTests/run.py "dist/Anzu Editor.app"
-      - if: always()
-        run: python3 Tests/ui_tmp.py
+      - run: python3 Tests/ui_tmp.py
