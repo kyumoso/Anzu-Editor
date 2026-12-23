@@ -673,7 +673,7 @@ kbd {
   </section>
 
   <!-- 4. CSV, Split, Tail, Preview -->
-  <section id="csvsplit" class="guide-sec" data-keywords="CSV TSV テーブル ビューアー レインボー 上下2分割 スプリット ログ追従 tail プレビュー Markdown HTML">
+  <section id="csvsplit" class="guide-sec" data-keywords="差分 比較 変更箇所 CSV TSV テーブル ビューアー レインボー 上下2分割 スプリット ログ追従 tail プレビュー Markdown HTML">
     <h2><span class="sec-num">4</span> CSV / TSV ビューアー・上下2分割・ログ追従 (tail -f)</h2>
     <p class="sec-lead">CSV や TSV は表計算ライクなテーブル表示へワンキーで切り替えられ、巨大ログの監視には上下2分割＋<code>tail -f</code> が便利です。</p>
 
@@ -700,6 +700,7 @@ kbd {
     <div class="legend">
       <div class="legend-item"><strong>CSV / TSV テーブル編集 (<kbd>⌃⌘G</kbd>)</strong>セルの直接編集、フィルタ検索、列ごとの色分け（レインボーCSV）、元テキスト行へのジャンプに対応しています。</div>
       <div class="legend-item"><strong>上下2分割 (<kbd>⌘\</kbd>) + ログ追従 (<kbd>⌃⌘T</kbd>)</strong>同じファイルを上下2ペインで表示できます。<code>tail -f</code> 有効時は上ペインのスクロール位置を保ったまま、下ペインで最新ログを自動追従します。</div>
+      <div class="legend-item"><strong>保存前との差分 (<kbd>⌃⌘S</kbd>)</strong>最後に保存した内容と編集中の内容を左右に並べ、違う部分を色で示します。編集すると自動で更新されます。行をクリックするか「前の変更」「次の変更」（<kbd>⌘↑</kbd> / <kbd>⌘↓</kbd>）を押すと、エディタの該当行へ移動します。</div>
       <div class="legend-item"><strong>Markdown / HTML プレビュー (<kbd>F4</kbd>)</strong>エディタのスクロールに連動し、PC幅 / モバイル幅を切り替えながらリアルタイム確認できます。</div>
     </div>
   </section>
@@ -736,6 +737,7 @@ kbd {
         <tr><td><kbd>F1</kbd> / <kbd>⌘</kbd> + <kbd>L</kbd></td><td>アウトライン解析を開く</td><td>移動</td></tr>
         <tr><td><kbd>⌃</kbd> + <kbd>⌘</kbd> + <kbd>G</kbd></td><td>CSV / TSV テーブルビューアー切替</td><td>表示</td></tr>
         <tr><td><kbd>⌘</kbd> + <kbd>\</kbd></td><td>同一ファイルの上下2分割表示切替</td><td>表示</td></tr>
+        <tr><td><kbd>⌃</kbd> + <kbd>⌘</kbd> + <kbd>S</kbd></td><td>保存前との差分を表示</td><td>表示</td></tr>
         <tr><td><kbd>⌃</kbd> + <kbd>⌘</kbd> + <kbd>T</kbd></td><td>ログ追従 (tail -f) モード切替</td><td>表示</td></tr>
         <tr><td><kbd>F4</kbd> / <kbd>⌘</kbd> + <kbd>P</kbd></td><td>Markdown / HTML リアルタイムプレビュー切替</td><td>表示</td></tr>
         <tr><td><kbd>⌥</kbd> + <kbd>⌘</kbd> + <kbd>P</kbd></td><td>印刷</td><td>ファイル</td></tr>

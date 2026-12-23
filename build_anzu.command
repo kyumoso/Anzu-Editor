@@ -140,6 +140,8 @@ for arch in $ARCHS; do
         Sources/SyntaxAndMarkdown.swift \
         Sources/DevUtilityWindow.swift \
         Sources/SakuraDialogs.swift \
+        Sources/LineDiff.swift \
+        Sources/DiffWindow.swift \
         Sources/PrintSupport.swift \
         Sources/MainWindowController.swift \
         Sources/Updater.swift \
