@@ -9,18 +9,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [new, nc, check]
+        what: [old, new, check, csvopen]
     runs-on: macos-15-intel
-    timeout-minutes: 8
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
         with: {persist-credentials: false, fetch-depth: 0}
       - run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
-      - if: matrix.what == 'nc'
-        run: NC=1 PROFILE=1 Tests/TypingBenchmark/run.sh 1:txt 5:txt 5:csv
+      - if: matrix.what == 'old'
+        run: git worktree add /tmp/old origin/main && SRC=/tmp/old/Sources Tests/TypingBenchmark/run.sh 1:txt 5:txt 1:csv
       - if: matrix.what == 'new'
-        run: PROFILE=1 Tests/TypingBenchmark/run.sh 1:txt 5:txt 5:log 5:csv
+        run: Tests/TypingBenchmark/run.sh 1:txt 5:txt 1:csv 5:log
       - if: matrix.what == 'check'
         run: Tests/TypingBenchmark/run.sh check
-      - if: always()
-        run: cut -c1-170 /tmp/anzu_sample.txt | awk 'NR>40 && NR<110' || true
+      - if: matrix.what == 'csvopen'
+        run: SAMPLE=1 Tests/TypingBenchmark/run.sh 1:csv; cut -c1-230 /tmp/anzu_sample.txt | awk 'NR>40 && NR<140'
