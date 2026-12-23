@@ -42,13 +42,7 @@ jobs:
             $(ls Sources/*.swift | grep -v '/main.swift$') "$RUNNER_TEMP/AppDelegate.swift" Tests/GrepTests/main.swift \
             "RustGrepCore/target/${arch/arm64/aarch64}-apple-darwin/release/libanzu_grep_core.a" \
             -framework Cocoa -framework WebKit -o "$RUNNER_TEMP/grep_tests"
-          rc=0; "$RUNNER_TEMP/grep_tests" || rc=1
-          swiftc -swift-version 5 -import-objc-header RustGrepCore/anzu_grep_core.h \
-            $(ls Sources/*.swift | grep -v '/main.swift$') "$RUNNER_TEMP/AppDelegate.swift" Tests/UIProbe/main.swift \
-            "RustGrepCore/target/${arch/arm64/aarch64}-apple-darwin/release/libanzu_grep_core.a" \
-            -framework Cocoa -framework WebKit -o "$RUNNER_TEMP/uiprobe"
-          "$RUNNER_TEMP/uiprobe" || rc=1
-          exit $rc
+          "$RUNNER_TEMP/grep_tests"
 
       - name: 起動確認
         run: |

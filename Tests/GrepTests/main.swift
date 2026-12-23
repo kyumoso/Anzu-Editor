@@ -31,6 +31,9 @@ func grep(_ query: String, context: Int, style: GrepOutputStyle = .matchingLines
     while !done && Date() < limit { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
     check("\(file): 完了", done)
     let body = out.components(separatedBy: "\n").dropLast(2).joined(separator: "\n")
+        // エンジンごとに違う表記 (一時フォルダの /private と、Shift-JIS の呼び名) はそろえて比べる
+        .replacingOccurrences(of: "/private/var/", with: "/var/")
+        .replacingOccurrences(of: "[\(TextEncodingOption.shiftJIS.rawValue)]", with: "[Shift-JIS]")
     return (SearchEngine.shouldUseRustEngine(config: cfg, doReplace: false), body)
 }
 
