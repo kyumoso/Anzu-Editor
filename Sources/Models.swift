@@ -449,6 +449,11 @@ final class PreferencesManager {
         }
     }
 
+    var grepContextLines: Int {
+        get { return max(0, UserDefaults.standard.integer(forKey: "AnzuGrepContextLines")) }
+        set { UserDefaults.standard.set(newValue, forKey: "AnzuGrepContextLines") }
+    }
+
     var enableLiquidGlass: Bool {
         get {
             if UserDefaults.standard.object(forKey: "AnzuEnableLiquidGlass_v325") == nil {

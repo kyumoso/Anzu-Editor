@@ -310,6 +310,8 @@ final class SearchCenterWindowController: NSWindowController {
     private let grepModePopup = NSPopUpButton()
     private let grepEncPopup = NSPopUpButton()
     private let grepOutPopup = NSPopUpButton()
+    private let grepContextPopup = NSPopUpButton()
+    private static let grepContextChoices = [0, 1, 2, 3, 5, 10]
     private let grepSubChk = NSButton(checkboxWithTitle: "サブフォルダからも検索する", target: nil, action: nil)
     private let grepCaseChk = NSButton(checkboxWithTitle: "英大文字と小文字を区別する", target: nil, action: nil)
     private let grepSkipBinChk = NSButton(checkboxWithTitle: "バイナリファイルを自動除外 (OFF時は一致有無のみ通知・置換対象外)", target: nil, action: nil)
@@ -538,8 +540,16 @@ final class SearchCenterWindowController: NSWindowController {
 
         addLabel("結果出力:", frame: NSRect(x: 10, y: 166, width: 72, height: 20), to: v)
         GrepOutputStyle.allCases.forEach { grepOutPopup.addItem(withTitle: $0.title) }
-        grepOutPopup.frame = NSRect(x: 88, y: 163, width: 365, height: 24)
+        grepOutPopup.frame = NSRect(x: 88, y: 163, width: 212, height: 24)
+        grepOutPopup.target = self
+        grepOutPopup.action = #selector(onGrepOutputStyleChanged)
         v.addSubview(grepOutPopup)
+
+        addLabel("前後の行:", frame: NSRect(x: 304, y: 166, width: 60, height: 20), to: v)
+        Self.grepContextChoices.forEach { grepContextPopup.addItem(withTitle: $0 == 0 ? "なし" : "\($0) 行") }
+        grepContextPopup.frame = NSRect(x: 370, y: 163, width: 83, height: 24)
+        grepContextPopup.toolTip = "一致した行の前後を何行ずつ結果に表示するか (「該当行」の出力で使えます)"
+        v.addSubview(grepContextPopup)
 
         let checks = [grepSubChk, grepCaseChk, grepSkipBinChk, grepBakChk]
         for (i, chk) in checks.enumerated() {
@@ -605,6 +615,8 @@ final class SearchCenterWindowController: NSWindowController {
 
         grepEncPopup.selectItem(withTitle: cfg.grepEncoding.rawValue)
         grepOutPopup.selectItem(at: cfg.grepOutputStyle.rawValue)
+        grepContextPopup.selectItem(at: Self.grepContextChoices.firstIndex(of: cfg.grepContextLines) ?? 0)
+        onGrepOutputStyleChanged()
         grepSubChk.state = cfg.grepIncludeSubfolders ? .on : .off
         grepSkipBinChk.state = cfg.grepSkipBinary ? .on : .off
         grepBakChk.state = cfg.grepBackupOnReplace ? .on : .off
@@ -648,6 +660,10 @@ final class SearchCenterWindowController: NSWindowController {
         cfg.matchMode = SearchMatchMode(rawValue: grepModePopup.indexOfSelectedItem) ?? .normal
         if let t = grepEncPopup.selectedItem?.title, let enc = TextEncodingOption(rawValue: t) { cfg.grepEncoding = enc }
         cfg.grepOutputStyle = GrepOutputStyle(rawValue: grepOutPopup.indexOfSelectedItem) ?? .matchingLines
+        if Self.grepContextChoices.indices.contains(grepContextPopup.indexOfSelectedItem) {
+            cfg.grepContextLines = Self.grepContextChoices[grepContextPopup.indexOfSelectedItem]
+        }
+        PreferencesManager.shared.grepContextLines = cfg.grepContextLines
         cfg.grepIncludeSubfolders = (grepSubChk.state == .on)
         cfg.caseSensitive = (grepCaseChk.state == .on)
         cfg.grepSkipBinary = (grepSkipBinChk.state == .on)
@@ -658,6 +674,10 @@ final class SearchCenterWindowController: NSWindowController {
         PreferencesManager.shared.pushHistory(cfg.query, into: \.searchHistory)
         PreferencesManager.shared.pushHistory(cfg.grepFolderPath, into: \.grepFolderHistory)
         PreferencesManager.shared.pushHistory(cfg.grepFileMask, into: \.grepMaskHistory)
+    }
+
+    @objc private func onGrepOutputStyleChanged() {
+        grepContextPopup.isEnabled = GrepOutputStyle(rawValue: grepOutPopup.indexOfSelectedItem) == .matchingLines
     }
 
     @objc private func onCloseDialog() { window?.close() }
