@@ -19,8 +19,8 @@ jobs:
       - if: matrix.what == 'nc'
         run: NC=1 PROFILE=1 Tests/TypingBenchmark/run.sh 1:txt 5:txt 5:csv
       - if: matrix.what == 'new'
-        run: PROFILE=1 Tests/TypingBenchmark/run.sh 1:txt
+        run: PROFILE=1 Tests/TypingBenchmark/run.sh 1:txt 5:txt 5:log 5:csv
       - if: matrix.what == 'check'
         run: Tests/TypingBenchmark/run.sh check
       - if: always()
-        run: cut -c1-170 /tmp/anzu_sample.txt | awk 'NR>20 && NR<200' || true
+        run: cut -c1-170 /tmp/anzu_sample.txt | awk 'NR>40 && NR<110' || true

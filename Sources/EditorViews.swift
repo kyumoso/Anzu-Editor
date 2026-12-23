@@ -1862,6 +1862,7 @@ final class AnzuTextView: NSTextView {
     private var pinchAccumulator: CGFloat = 0.0
     /// 上下のエディタで共有する行の索引
     var textTracker: TextTracker!
+    private var cursorNotificationPending = false
     private var urlTrackingAreaRef: NSTrackingArea?
     private var isShowingURLHandCursor: Bool = false
     private var contextMenuDetectedURL: URL?
@@ -2159,10 +2160,27 @@ final class AnzuTextView: NSTextView {
     override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting stillSelectingFlag: Bool) {
         super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelectingFlag)
         needsDisplay = true
-        notifyCursor()
+        // 文字の挿入中 (NSTextStorage の編集処理の途中) にも呼ばれる。そこで文字の位置を調べると、
+        // 編集箇所より後ろのレイアウトがすべてやり直しになるため、編集が終わってから知らせる
+        if textStorage?.editedMask.contains(.editedCharacters) == true {
+            cursorNotificationPending = true
+            DispatchQueue.main.async { [weak self] in self?.flushCursorNotification() }
+        } else {
+            notifyCursor()
+        }
+    }
+
+    override func didChangeText() {
+        super.didChangeText()
+        flushCursorNotification()
+    }
+
+    private func flushCursorNotification() {
+        if cursorNotificationPending { notifyCursor() }
     }
 
     func notifyCursor() {
+        cursorNotificationPending = false
         let pos = currentCursorLineAndColumn()
         let selCount: Int
         if let box = boxSelection?.normalized {
