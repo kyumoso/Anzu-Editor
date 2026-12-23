@@ -3,7 +3,7 @@ set -e
 
 cd "$(dirname "$0")"
 
-VERSION="3.27.0"
+VERSION="3.27.1"
 MIN_MACOS="13.0"
 
 # v3.26.0: 配布用ビルド (GitHub Actions が使用)。
@@ -79,18 +79,18 @@ echo "[1/3] アプリアイコン(.icns)を生成中..."
 ICONSET_DIR="/private/tmp/AnzuIcon.iconset"
 rm -rf "$ICONSET_DIR"
 mkdir -p "$ICONSET_DIR"
-swiftc -swift-version 5 -O IconGenerator.swift -framework Cocoa -o /private/tmp/anzu_icongen
-/private/tmp/anzu_icongen "/private/tmp/anzu_1024.png"
+# v3.27.1: 元の画像は 1024x1024 (絵柄は中央の 824x824、外側は透明)
+ICON_SRC="Assets/AppIcon.png"
 
 for sz in 16 32 128 256 512; do
-    sips -z $sz $sz "/private/tmp/anzu_1024.png" --out "$ICONSET_DIR/icon_${sz}x${sz}.png" >/dev/null
+    sips -z $sz $sz "$ICON_SRC" --out "$ICONSET_DIR/icon_${sz}x${sz}.png" >/dev/null
     sz2=$((sz * 2))
-    sips -z $sz2 $sz2 "/private/tmp/anzu_1024.png" --out "$ICONSET_DIR/icon_${sz}x${sz}@2x.png" >/dev/null
+    sips -z $sz2 $sz2 "$ICON_SRC" --out "$ICONSET_DIR/icon_${sz}x${sz}@2x.png" >/dev/null
 done
 if ! iconutil -c icns "$ICONSET_DIR" -o "$RES_DIR/AppIcon.icns" 2>/dev/null; then
     sips -s format icns "$ICONSET_DIR/icon_256x256.png" --out "$RES_DIR/AppIcon.icns" >/dev/null 2>&1 || true
 fi
-rm -rf "$ICONSET_DIR" /private/tmp/anzu_icongen /private/tmp/anzu_1024.png 2>/dev/null || true
+rm -rf "$ICONSET_DIR" 2>/dev/null || true
 
 echo "[2/4] Rust 並列 Grep エンジン (libanzu_grep_core.a) を確認中..."
 CARGO_BIN=""
