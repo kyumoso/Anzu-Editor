@@ -11,8 +11,9 @@ permissions:
 
 jobs:
   build:
-    # NSGlassEffectView のコンパイルに macOS 26 SDK が必要
-    runs-on: macos-26
+    # NSGlassEffectView のコンパイルに macOS 26 SDK が必要。
+    # Apple シリコンの macos-26 は混雑時に割り当てられず、15 分ほどで打ち切られるため Intel を使う
+    runs-on: macos-26-intel
     timeout-minutes: 30
     permissions:
       contents: write
@@ -37,6 +38,9 @@ jobs:
 
       - name: 起動確認
         run: |
+          # Intel の環境では arm64 側を起動できないので、両方の CPU 向けのコードと署名があることを確かめる
+          lipo "dist/Anzu Editor.app/Contents/MacOS/AnzuEditor" -verify_arch arm64 x86_64
+          codesign --verify --strict --all-architectures "dist/Anzu Editor.app"
           open "dist/Anzu Editor.app"
           sleep 5
           pgrep -x AnzuEditor
