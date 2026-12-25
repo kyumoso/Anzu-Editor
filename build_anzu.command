@@ -139,6 +139,7 @@ for arch in $ARCHS; do
         -Xlinker -dead_strip \
         Sources/Models.swift \
         Sources/TextTracker.swift \
+        Sources/CodeLanguage.swift \
         Sources/SearchAndMacro.swift \
         Sources/EditorViews.swift \
         Sources/CSVTableView.swift \
@@ -147,6 +148,8 @@ for arch in $ARCHS; do
         Sources/SakuraDialogs.swift \
         Sources/LineDiff.swift \
         Sources/DiffWindow.swift \
+        Sources/FileTree.swift \
+        Sources/FolderSidebar.swift \
         Sources/PrintSupport.swift \
         Sources/MainWindowController.swift \
         Sources/Updater.swift \

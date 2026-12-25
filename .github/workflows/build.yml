@@ -85,6 +85,8 @@ jobs:
           "$RUNNER_TEMP/line_diff_tests"
           swiftc -swift-version 5 -O Sources/CodeLanguage.swift Tests/CodeLanguageTests/main.swift -o "$RUNNER_TEMP/code_language_tests"
           "$RUNNER_TEMP/code_language_tests"
+          swiftc -swift-version 5 Sources/FileTree.swift Tests/FileTreeTests/main.swift -o "$RUNNER_TEMP/file_tree_tests"
+          "$RUNNER_TEMP/file_tree_tests"
           swiftc -swift-version 5 Sources/SessionStore.swift Tests/SessionStoreTests/main.swift -o "$RUNNER_TEMP/session_store_tests"
           "$RUNNER_TEMP/session_store_tests"
           swiftc -swift-version 5 Sources/PrintSupport.swift Tests/PrintTests/main.swift -o "$RUNNER_TEMP/print_tests"

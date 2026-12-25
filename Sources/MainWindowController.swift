@@ -104,6 +104,11 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
     private var previewOpenTabIDs: Set<UUID> = []
     private var previewInitializedTabIDs: Set<UUID> = []
 
+    // フォルダのファイル一覧 (v3.28.0)
+    private var folderSidebar: FolderSidebarView?
+    private let sidebarDivider = SidebarDividerView()
+    private(set) var sidebarVisible = false
+
     // Native CSV / TSV Table Viewer (Lazy-Instantiated)
     private var csvTableView: CSVTableWorkspaceView?
     private var csvTableVisible: Bool = false
@@ -227,6 +232,7 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
             tabs.append(first)
         }
         selectTab(at: 0)
+        if PreferencesManager.shared.sidebarVisible, let folder = PreferencesManager.shared.sidebarFolder { showSidebar(folder: folder) }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -242,6 +248,7 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
             guard let self = self, self.window?.isKeyWindow == true else { return }
             self.checkExternalFileModifications()
         }
+        if sidebarVisible { folderSidebar?.refresh() }
     }
 
     func windowDidResignKey(_ notification: Notification) {
@@ -309,6 +316,7 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
                 SakuraToolButtonSpec(id: "grep", title: "Grep", symbol: "doc.text.magnifyingglass", tooltip: "Grep検索・一括置換 (⌘G)", action: #selector(openGrepPanelAction))
             ],
             [
+                SakuraToolButtonSpec(id: "sidebar", title: "一覧", symbol: "sidebar.left", tooltip: "フォルダのファイル一覧 (⇧⌘E)", action: #selector(toggleSidebarAction)),
                 SakuraToolButtonSpec(id: "outline", title: "見出し", symbol: "list.bullet.indent", tooltip: "アウトライン解析 (F1 / ⌘L)", action: #selector(openOutlineAction)),
                 SakuraToolButtonSpec(id: "box", title: "矩形", symbol: "rectangle.dashed", tooltip: "矩形(箱型)選択モード (⌘B)", action: #selector(toggleBoxModeAction)),
                 SakuraToolButtonSpec(id: "wrap", title: "折返", symbol: "arrow.turn.down.left", tooltip: "行の折り返し切替", action: #selector(toggleWrapAction)),
@@ -349,6 +357,7 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
         toolbarStrip.setActiveState(id: "split", active: splitEditorVisible && !csvTableVisible)
         toolbarStrip.setActiveState(id: "tail", active: tabs.isEmpty ? false : activeTab.isTailFollowEnabled)
         toolbarStrip.setActiveState(id: "csvGrid", active: csvTableVisible)
+        toolbarStrip.setActiveState(id: "sidebar", active: sidebarVisible)
         toolbarStrip.setActiveState(id: "preview", active: previewVisible)
     }
 
@@ -600,6 +609,13 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
         }
 
         // Add workspace views first, then top chrome on top so nothing can ever paint over the tab bar or toolbar!
+        sidebarDivider.isHidden = true
+        sidebarDivider.onDragDeltaX = { [weak self] dx in
+            guard let self = self, let sidebar = self.folderSidebar else { return }
+            PreferencesManager.shared.sidebarWidth = max(140, min(600, sidebar.frame.width + dx))
+            self.layoutAllSubviews()
+        }
+        rootView.addSubview(sidebarDivider)
         rootView.addSubview(grepProgressBar)
         rootView.addSubview(cornerBox)
         rootView.addSubview(rulerView)
@@ -619,6 +635,18 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
         rootView.addSubview(toolbarStrip)
         rootView.addSubview(tabBar)
         rootView.addSubview(hoverBadgeView)
+    }
+
+    /// 左側のファイル一覧を並べ、エディタの左端の位置を返す
+    private func layoutSidebar(top: CGFloat, height: CGFloat, windowWidth: CGFloat) -> CGFloat {
+        folderSidebar?.isHidden = !sidebarVisible
+        sidebarDivider.isHidden = !sidebarVisible
+        guard sidebarVisible, let sidebar = folderSidebar else { return 0 }
+        // エディタが狭くなりすぎない幅に収める
+        let width = floor(max(140, min(PreferencesManager.shared.sidebarWidth, max(140, windowWidth - 320))))
+        sidebar.frame = NSRect(x: 0, y: top, width: width, height: height)
+        sidebarDivider.frame = NSRect(x: width, y: top, width: 5, height: height)
+        return width + 5
     }
 
     private func layoutAllSubviews() {
@@ -657,7 +685,8 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
 
         let previewW: CGFloat = previewVisible ? max(360, floor(W * 0.45)) : 0
         let dividerW: CGFloat = previewVisible ? 1 : 0
-        let editorAreaW = max(120, W - previewW - dividerW)
+        let left = layoutSidebar(top: bodyTop, height: bodyH, windowWidth: W - previewW - dividerW)
+        let editorAreaW = max(120, W - left - previewW - dividerW)
         let textScrollW = max(20, editorAreaW - gutterW)
 
         let activeGrepSession = (!tabs.isEmpty && !csvTableVisible) ? grepSessions[activeTab.id] : nil
@@ -668,7 +697,7 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
             grepProgressBar.isHidden = true
             let csvV = ensureCSVTableView()
             csvV.isHidden = false
-            csvV.frame = NSRect(x: 0, y: bodyTop, width: editorAreaW, height: bodyH)
+            csvV.frame = NSRect(x: left, y: bodyTop, width: editorAreaW, height: bodyH)
 
             cornerBox.isHidden = true
             rulerView.isHidden = true
@@ -681,7 +710,7 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
             csvTableView?.isHidden = true
             if showGrepBar, let sess = activeGrepSession {
                 grepProgressBar.isHidden = false
-                grepProgressBar.frame = NSRect(x: 0, y: bodyTop, width: editorAreaW, height: grepBarH)
+                grepProgressBar.frame = NSRect(x: left, y: bodyTop, width: editorAreaW, height: grepBarH)
                 grepProgressBar.update(with: sess.snapshot)
             } else {
                 grepProgressBar.isHidden = true
@@ -695,8 +724,8 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
             gutterView.isHidden = false
             editorScroll.isHidden = false
 
-            cornerBox.frame = NSRect(x: 0, y: editorBodyTop, width: gutterW, height: rulerH)
-            rulerView.frame = NSRect(x: gutterW, y: editorBodyTop, width: textScrollW, height: rulerH)
+            cornerBox.frame = NSRect(x: left, y: editorBodyTop, width: gutterW, height: rulerH)
+            rulerView.frame = NSRect(x: left + gutterW, y: editorBodyTop, width: textScrollW, height: rulerH)
 
             let panesTopY = editorBodyTop + rulerH
             let panesTotalH = max(40, editorBodyH - rulerH)
@@ -707,18 +736,18 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
                 let botY = panesTopY + topH + divH
                 let botH = max(42, panesTotalH - topH - divH)
 
-                gutterView.frame = NSRect(x: 0, y: panesTopY, width: gutterW, height: topH)
-                editorScroll.frame = NSRect(x: gutterW, y: panesTopY, width: textScrollW, height: topH)
+                gutterView.frame = NSRect(x: left, y: panesTopY, width: gutterW, height: topH)
+                editorScroll.frame = NSRect(x: left + gutterW, y: panesTopY, width: textScrollW, height: topH)
 
                 splitDividerView.isHidden = false
                 splitGutterView.isHidden = false
                 splitEditorScroll.isHidden = false
-                splitDividerView.frame = NSRect(x: 0, y: panesTopY + topH, width: editorAreaW, height: divH)
-                splitGutterView.frame = NSRect(x: 0, y: botY, width: gutterW, height: botH)
-                splitEditorScroll.frame = NSRect(x: gutterW, y: botY, width: textScrollW, height: botH)
+                splitDividerView.frame = NSRect(x: left, y: panesTopY + topH, width: editorAreaW, height: divH)
+                splitGutterView.frame = NSRect(x: left, y: botY, width: gutterW, height: botH)
+                splitEditorScroll.frame = NSRect(x: left + gutterW, y: botY, width: textScrollW, height: botH)
             } else {
-                gutterView.frame = NSRect(x: 0, y: panesTopY, width: gutterW, height: panesTotalH)
-                editorScroll.frame = NSRect(x: gutterW, y: panesTopY, width: textScrollW, height: panesTotalH)
+                gutterView.frame = NSRect(x: left, y: panesTopY, width: gutterW, height: panesTotalH)
+                editorScroll.frame = NSRect(x: left + gutterW, y: panesTopY, width: textScrollW, height: panesTotalH)
                 splitDividerView.isHidden = true
                 splitGutterView.isHidden = true
                 splitEditorScroll.isHidden = true
@@ -729,8 +758,8 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
         previewContainer.isHidden = !previewVisible
         if previewVisible {
             let wv = ensureWebView()
-            previewDivider.frame = NSRect(x: editorAreaW, y: bodyTop, width: 1, height: bodyH)
-            previewContainer.frame = NSRect(x: editorAreaW + 1, y: bodyTop, width: previewW, height: bodyH)
+            previewDivider.frame = NSRect(x: left + editorAreaW, y: bodyTop, width: 1, height: bodyH)
+            previewContainer.frame = NSRect(x: left + editorAreaW + 1, y: bodyTop, width: previewW, height: bodyH)
             let hdrH: CGFloat = 28
             previewHeader.frame = NSRect(x: 0, y: 0, width: previewW, height: hdrH)
             previewTitleLabel.frame = NSRect(x: 8, y: 6, width: max(80, previewW - 255), height: 16)
@@ -1001,6 +1030,10 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
         window?.title = "\(tab.isDirty ? "* " : "")\(pathInfo) — Anzu Editor"
         if !csvTableVisible {
             window?.makeFirstResponder(currentEditor)
+        }
+        if sidebarVisible {
+            folderSidebar?.refreshAppearance()
+            folderSidebar?.reveal(tab.fileURL)
         }
         NotificationCenter.default.post(name: .anzuActiveTabChanged, object: nil)
     }
@@ -1995,6 +2028,76 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
         }
     }
 
+    // MARK: - フォルダのファイル一覧
+
+    @objc func openFolderAction() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.message = "一覧に表示するフォルダを選んでください"
+        panel.prompt = "表示"
+        panel.directoryURL = folderSidebar?.root?.url ?? activeTab.fileURL?.deletingLastPathComponent()
+        if panel.runModal() == .OK, let url = panel.url { showSidebar(folder: url) }
+    }
+
+    @objc func toggleSidebarAction() {
+        if sidebarVisible {
+            sidebarVisible = false
+            PreferencesManager.shared.sidebarVisible = false
+            layoutAllSubviews()
+            updateToolbarToggleHighlights()
+            window?.makeFirstResponder(currentEditor)
+        } else if let folder = folderSidebar?.root?.url ?? PreferencesManager.shared.sidebarFolder ?? activeTab.fileURL?.deletingLastPathComponent() {
+            showSidebar(folder: folder)
+        } else {
+            openFolderAction()
+        }
+    }
+
+    func showSidebar(folder: URL) {
+        let sidebar: FolderSidebarView
+        if let existing = folderSidebar {
+            sidebar = existing
+        } else {
+            sidebar = FolderSidebarView(frame: .zero)
+            sidebar.onOpenFile = { [weak self] url in self?.openFileFromSidebar(url) }
+            sidebar.onCompareFile = { [weak self] url in
+                guard let self = self else { return }
+                DiffWindowController.comparison.present(comparingFile: url, with: self.activeTab)
+            }
+            sidebar.onChooseFolder = { [weak self] in self?.openFolderAction() }
+            sidebar.onClose = { [weak self] in self?.toggleSidebarAction() }
+            rootView.addSubview(sidebar, positioned: .below, relativeTo: sidebarDivider)
+            folderSidebar = sidebar
+        }
+        sidebar.refreshAppearance()
+        if sidebar.root?.url != folder.standardizedFileURL { sidebar.setFolder(folder) } else { sidebar.refresh() }
+        sidebarVisible = true
+        PreferencesManager.shared.sidebarFolder = folder
+        PreferencesManager.shared.sidebarVisible = true
+        layoutAllSubviews()
+        updateToolbarToggleHighlights()
+        sidebar.reveal(activeTab.fileURL)
+    }
+
+    private func openFileFromSidebar(_ url: URL) {
+        let alreadyOpen = tabs.contains { $0.fileURL?.standardizedFileURL == url.standardizedFileURL }
+        if !alreadyOpen && BinaryCheck.looksBinary(fileAt: url) {
+            let a = NSAlert()
+            a.messageText = "「\(url.lastPathComponent)」はテキストではないようです"
+            a.informativeText = "画像や実行ファイルなどは、開いても文字として読めません。"
+            a.addButton(withTitle: "キャンセル")
+            a.addButton(withTitle: "Finderで表示")
+            a.addButton(withTitle: "このまま開く")
+            switch a.runModal() {
+            case .alertSecondButtonReturn: NSWorkspace.shared.activateFileViewerSelecting([url]); return
+            case .alertThirdButtonReturn: break
+            default: return
+            }
+        }
+        openFile(url: url, jumpLine: nil)
+    }
+
     private var hasSingleUntouchedEmptyTab: Bool {
         guard tabs.count == 1 else { return false }
         let t = tabs[0]
@@ -2084,9 +2187,8 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
         let fm = FileManager.default
         for u in urls {
             var isDir: ObjCBool = false
-            if fm.fileExists(atPath: u.path, isDirectory: &isDir), !isDir.boolValue {
-                openFile(url: u, jumpLine: nil)
-            }
+            guard fm.fileExists(atPath: u.path, isDirectory: &isDir) else { continue }
+            if isDir.boolValue { showSidebar(folder: u) } else { openFile(url: u, jumpLine: nil) }
         }
     }
 
@@ -2526,6 +2628,9 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
             return true
         } else if menuItem.action == #selector(toggleAutoIndentAction) {
             menuItem.state = PreferencesManager.shared.autoIndentsNewline ? .on : .off
+            return true
+        } else if menuItem.action == #selector(toggleSidebarAction) {
+            menuItem.state = sidebarVisible ? .on : .off
             return true
         } else if menuItem.action == #selector(toggleWrapAction) {
             menuItem.state = (!tabs.isEmpty && activeTab.wrapLines) ? .on : .off

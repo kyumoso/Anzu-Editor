@@ -357,6 +357,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         fileMenu.addItem(nw)
         fileMenu.addItem(withTitle: "開く...", action: #selector(MainWindowController.openDocumentAction), keyEquivalent: "o")
 
+        fileMenu.addItem(withTitle: "フォルダを開く...", action: #selector(MainWindowController.openFolderAction), keyEquivalent: "O")
+
         let recentHolder = NSMenuItem(title: "最近使ったファイルを開く", action: nil, keyEquivalent: "")
         recentHolder.submenu = recentFilesMenu
         fileMenu.addItem(recentHolder)
@@ -436,6 +438,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         viewMenu.addItem(withTitle: "縮小 (ズームアウト)", action: #selector(MainWindowController.zoomOutAction), keyEquivalent: "-")
         viewMenu.addItem(withTitle: "実際のサイズ (100%)", action: #selector(MainWindowController.zoomResetAction), keyEquivalent: "0")
         viewMenu.addItem(.separator())
+        viewMenu.addItem(withTitle: "フォルダのファイル一覧", action: #selector(MainWindowController.toggleSidebarAction), keyEquivalent: "E")
         viewMenu.addItem(withTitle: "同一ファイルの上下2分割表示 (スプリットビュー)", action: #selector(MainWindowController.toggleSplitEditorAction), keyEquivalent: "\\")
         let tailItem = NSMenuItem(title: "ログ追従 (tail -f) モード切替", action: #selector(MainWindowController.toggleTailFollowAction), keyEquivalent: "t")
         tailItem.keyEquivalentModifierMask = [.command, .control]

@@ -94,6 +94,55 @@ final class TypingBenchmark {
         return view.subviews.lazy.compactMap { self.table(in: $0) }.first
     }
 
+    /// 列ごとに色が付く CSV も、普通のテキストと同じくらいの時間で開けるか
+    private func checkOpenSpeed(_ wc: MainWindowController, _ expect: (Bool, String) -> Void) {
+        for ext in ["txt", "csv"] {
+            let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("anzu_open.\(ext)")
+            try! makeText(bytes: 1_000_000, ext: ext).write(to: url, atomically: true, encoding: .utf8)
+            let open = clock {
+                wc.openFile(url: url, jumpLine: nil)
+                wc.window?.displayIfNeeded()
+                CATransaction.flush()
+            }.1
+            let tv = wc.currentEditor
+            let recolor = clock { tv.onFunctionKeyPressed?(5, []) }.1
+            let end = clock {
+                tv.scrollRangeToVisible(NSRange(location: (tv.string as NSString).length, length: 0))
+                wc.window?.displayIfNeeded()
+                CATransaction.flush()
+            }.1
+            log(String(format: "  1MB の %@ を開く: %.0f ms / 色付けのやり直し %.0f ms / 末尾へ移動 %.0f ms", ext, open, recolor, end))
+        }
+    }
+
+    /// フォルダのファイル一覧
+    private func checkSidebar(_ wc: MainWindowController, _ expect: (Bool, String) -> Void) {
+        let folder = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("anzu_folder_\(UUID().uuidString)")
+        try! FileManager.default.createDirectory(at: folder.appendingPathComponent("src"), withIntermediateDirectories: true)
+        for name in ["README.md", "src/A.java"] { try! "x".write(to: folder.appendingPathComponent(name), atomically: true, encoding: .utf8) }
+        wc.openDroppedFileURLs([folder])
+        settle(0.2)
+        func sidebar(in view: NSView?) -> FolderSidebarView? {
+            guard let view = view else { return nil }
+            return view as? FolderSidebarView ?? view.subviews.lazy.compactMap { sidebar(in: $0) }.first
+        }
+        let bar = sidebar(in: wc.window?.contentView)
+        let list = table(in: bar)
+        expect(wc.sidebarVisible && bar?.isHidden == false, "一覧の表示")
+        expect(list?.numberOfRows == 2, "一覧の行数: \(list?.numberOfRows ?? -1)")
+        let editorLeft = wc.currentEditor.convert(NSPoint.zero, to: nil).x
+        expect(editorLeft > (bar?.frame.maxX ?? 9999), "エディタが一覧に重なっている: \(editorLeft)")
+        // 開いたファイルの場所まで一覧が開き、選ばれる
+        wc.openFile(url: folder.appendingPathComponent("src/A.java"), jumpLine: nil)
+        expect(list?.numberOfRows == 3 && list?.selectedRow == 1, "開いたファイルの選択: \(list?.numberOfRows ?? -1) \(list?.selectedRow ?? -1)")
+        try! "y".write(to: folder.appendingPathComponent("src/B.java"), atomically: true, encoding: .utf8)
+        bar?.refresh()
+        expect(list?.numberOfRows == 4 && list?.selectedRow == 1, "増えたファイル: \(list?.numberOfRows ?? -1) \(list?.selectedRow ?? -1)")
+        wc.toggleSidebarAction()
+        expect(bar?.isHidden == true && wc.currentEditor.convert(NSPoint.zero, to: nil).x < editorLeft, "一覧を閉じた後の配置")
+        log("  フォルダのファイル一覧: 確認済み")
+    }
+
     /// 2 つのタブの比較
     private func checkComparison(_ wc: MainWindowController, _ expect: (Bool, String) -> Void) {
         for (name, text) in [("anzu_left.txt", "a\nb\nc\n"), ("anzu_right.txt", "a\nB\nc\nd\n")] {
@@ -200,6 +249,8 @@ final class TypingBenchmark {
         SearchState.shared.config.query = ""
         checkCodeEditing(wc, expect)
         checkComparison(wc, expect)
+        checkSidebar(wc, expect)
+        checkOpenSpeed(wc, expect)
         log(failures == 0 ? "すべて一致" : "\(failures) 件の不一致")
         exit(failures == 0 ? 0 : 1)
     }

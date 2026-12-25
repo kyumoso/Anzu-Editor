@@ -416,6 +416,20 @@ final class PreferencesManager {
         set { UserDefaults.standard.set(newValue, forKey: "AnzuAutoIndentsNewline_v328") }
     }
 
+    /// フォルダのファイル一覧。最後に使ったフォルダと幅を、次の起動や新しいウィンドウでも使う
+    var sidebarVisible: Bool {
+        get { UserDefaults.standard.bool(forKey: "AnzuSidebarVisible_v328") }
+        set { UserDefaults.standard.set(newValue, forKey: "AnzuSidebarVisible_v328") }
+    }
+    var sidebarFolder: URL? {
+        get { UserDefaults.standard.string(forKey: "AnzuSidebarFolder_v328").map { URL(fileURLWithPath: $0, isDirectory: true) } }
+        set { UserDefaults.standard.set(newValue?.path, forKey: "AnzuSidebarFolder_v328") }
+    }
+    var sidebarWidth: CGFloat {
+        get { UserDefaults.standard.object(forKey: "AnzuSidebarWidth_v328") as? CGFloat ?? 220 }
+        set { UserDefaults.standard.set(Double(newValue), forKey: "AnzuSidebarWidth_v328") }
+    }
+
     var autoLinkURLs: Bool {
         get {
             if UserDefaults.standard.object(forKey: "AnzuAutoLinkURLs_v319") == nil {

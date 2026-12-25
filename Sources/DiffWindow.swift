@@ -248,6 +248,12 @@ final class DiffWindowController: NSWindowController, NSWindowDelegate, NSTableV
         present()
     }
 
+    func present(comparingFile url: URL, with right: DocumentTab) {
+        present(comparing: nil, with: right)
+        leftSource = .file(url)
+        refreshNow()
+    }
+
     func windowDidBecomeKey(_ notification: Notification) {
         // ディスク上のファイルは、ほかのアプリで変わっているかもしれない
         guard comparesTwoFiles, isShowing else { return }
