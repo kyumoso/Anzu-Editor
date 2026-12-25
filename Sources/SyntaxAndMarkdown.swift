@@ -237,9 +237,10 @@ enum SyntaxHighlighter {
     }
 
     /// Full syntax + emphasis + search-hit pass (tab switch, theme/zoom, search change, and multi-line syntax after typing pauses).
-    static func highlight(textStorage: NSTextStorage, fileURL: URL?, rainbowCSV: Bool, selectedRange: NSRange, fontSizeOverride: CGFloat? = nil) {
+    /// isFreshText: 本文を入れ替えた直後で、残しておきたいレイアウトがないとき true
+    static func highlight(textStorage: NSTextStorage, fileURL: URL?, rainbowCSV: Bool, selectedRange: NSRange, fontSizeOverride: CGFloat? = nil, isFreshText: Bool = false) {
         removeCursorOverlays(textStorage: textStorage)
-        highlight(lines: NSRange(location: 0, length: textStorage.length), of: textStorage, fileURL: fileURL, rainbowCSV: rainbowCSV, fontSizeOverride: fontSizeOverride)
+        highlight(lines: NSRange(location: 0, length: textStorage.length), of: textStorage, fileURL: fileURL, rainbowCSV: rainbowCSV, fontSizeOverride: fontSizeOverride, isFreshText: isFreshText)
         updateCursorOverlays(textStorage: textStorage, selectedRange: selectedRange, fontSizeOverride: fontSizeOverride)
     }
 
@@ -255,7 +256,7 @@ enum SyntaxHighlighter {
     }
 
     /// lines (行の境界にそろえた範囲) の属性を作り直す
-    private static func highlight(lines: NSRange, of liveStorage: NSTextStorage, fileURL: URL?, rainbowCSV: Bool, fontSizeOverride: CGFloat?) {
+    private static func highlight(lines: NSRange, of liveStorage: NSTextStorage, fileURL: URL?, rainbowCSV: Bool, fontSizeOverride: CGFloat?, isFreshText: Bool = false) {
         guard lines.length > 0 else { return }
         let fullText = liveStorage.mutableString.substring(with: lines)
         let nsStr = fullText as NSString
@@ -361,6 +362,16 @@ enum SyntaxHighlighter {
             }
         }
         textStorage.endEditing()
+        if isFreshText {
+            // v3.28.0: 比べる相手がないので、そのまま渡す。代替フォントへの補正は、画面側が必要になった部分だけ行う。
+            // 補正した後の属性を渡すと、日本語と英数字が細かく混ざる CSV では数万回の書き換えになっていた
+            liveStorage.beginEditing()
+            textStorage.enumerateAttributes(in: fullRange) { attrs, range, _ in
+                liveStorage.setAttributes(attrs, range: NSRange(location: lines.location + range.location, length: range.length))
+            }
+            liveStorage.endEditing()
+            return
+        }
         // 画面側は全角文字などのフォントを AppKit が代替フォントに補正しているので、同じ補正をかけてから比べる
         textStorage.fixAttributes(in: fullRange)
         applyChangedAttributes(from: textStorage, to: liveStorage, at: lines.location)
@@ -374,11 +385,15 @@ enum SyntaxHighlighter {
         while pos < length {
             var wantRange = NSRange()
             var haveRange = NSRange()
-            let want = desired.attributes(at: pos, effectiveRange: &wantRange)
-            let have = live.attributes(at: offset + pos, effectiveRange: &haveRange)
-            haveRange.location -= offset
+            // 辞書を Swift の型に変換すると時間がかかるので、違っていたときだけ取り出す
+            var wantCF = CFRange(), haveCF = CFRange()
+            let wantAttrs = CFAttributedStringGetAttributes(desired, pos, &wantCF)
+            let haveAttrs = CFAttributedStringGetAttributes(live, offset + pos, &haveCF)
+            wantRange = NSRange(location: wantCF.location, length: wantCF.length)
+            haveRange = NSRange(location: haveCF.location - offset, length: haveCF.length)
             let end = min(NSMaxRange(wantRange), NSMaxRange(haveRange), length)
-            if !(want as NSDictionary).isEqual(to: have) {
+            if wantAttrs !== haveAttrs && !CFEqual(wantAttrs, haveAttrs) {
+                let want = desired.attributes(at: pos, effectiveRange: nil)
                 if let last = changes.last, NSMaxRange(last.range) == pos, (last.attrs as NSDictionary).isEqual(to: want) {
                     changes[changes.count - 1].range.length += end - pos
                 } else {

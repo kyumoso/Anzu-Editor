@@ -985,6 +985,8 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
         let font = NSFont(name: prefs.fontName, size: fontSize) ?? NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
         let tabW = max(2, prefs.profile(for: tab.fileURL)?.tabWidth ?? 4)
 
+        // v3.28.0: 前のタブの本文に新しいフォントなどを適用しても捨てるだけなので、先に空にする
+        textView.string = ""
         for tv in [textView!, splitTextView!] {
             tv.applyEditorFont(font)
             tv.activeTab = tab
@@ -1010,7 +1012,8 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
         lineEndingPopup.selectItem(withTitle: (tab.lineEnding == .lf ? LineEndingOption.lf : LineEndingOption.crlf).rawValue)
 
         layoutAllSubviews()
-        refreshHighlightingAndPreview()
+        refreshHighlightingOnly(isFreshText: true)
+        if previewVisible { refreshPreview() }
         if csvTableVisible {
             ensureCSVTableView().loadDocument(
                 text: tab.text,
@@ -1319,7 +1322,7 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
         }
     }
 
-    private func refreshHighlightingOnly() {
+    private func refreshHighlightingOnly(isFreshText: Bool = false) {
         guard let storage = sharedTextStorage else { return }
         _ = textTracker.takePendingRange()
         let rainbow = RainbowColumns(fileURL: activeTab.fileURL, enabled: activeTab.rainbowCSV)
@@ -1332,7 +1335,8 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
             fileURL: activeTab.fileURL,
             rainbowCSV: activeTab.rainbowCSV,
             selectedRange: currentEditor.selectedRange(),
-            fontSizeOverride: effectiveFontSize()
+            fontSizeOverride: effectiveFontSize(),
+            isFreshText: isFreshText
         )
     }
 

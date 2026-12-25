@@ -264,19 +264,19 @@ final class DiffWindowController: NSWindowController, NSWindowDelegate, NSTableV
 
     private func updatePopups() {
         for (popup, source) in [(leftPopup, leftSource), (rightPopup, rightSource)] {
-            fill(popup.menu!, selected: source)
-            popup.select(popup.itemArray.first { $0.state == .on })
+            popup.select(fill(popup.menu!, selected: source))
         }
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
-        fill(menu, selected: menu === leftPopup.menu ? leftSource : rightSource)
-        let popup = menu === leftPopup.menu ? leftPopup : rightPopup
-        popup.select(popup.itemArray.first { $0.state == .on })
+        let isLeft = menu === leftPopup.menu
+        (isLeft ? leftPopup : rightPopup).select(fill(menu, selected: isLeft ? leftSource : rightSource))
     }
 
-    private func fill(_ menu: NSMenu, selected: Source?) {
+    /// メニューを作り直し、選ばれている項目を返す (項目のチェックは NSPopUpButton が付け直すので、目印には使えない)
+    private func fill(_ menu: NSMenu, selected: Source?) -> NSMenuItem? {
         menu.removeAllItems()
+        var chosen: NSMenuItem?
         func add(_ title: String, _ source: Source?, tip: String?) {
             let item = NSMenuItem(title: title, action: #selector(sourceChosen(_:)), keyEquivalent: "")
             item.target = self
@@ -286,24 +286,25 @@ final class DiffWindowController: NSWindowController, NSWindowDelegate, NSTableV
         }
         if selected?.title == nil {
             add("(ファイルを選んでください)", nil, tip: nil)
-            menu.items[0].state = .on
-            menu.items[0].isEnabled = false
+            chosen = menu.items[0]
+            chosen?.isEnabled = false
         }
         if case .file(let url)? = selected {
             add(url.lastPathComponent, selected, tip: url.path)
-            menu.items[0].state = .on
+            chosen = menu.items[0]
             menu.addItem(.separator())
         }
         for controller in AppDelegate.shared?.windowControllers ?? [] {
             for tab in controller.tabs {
                 add(tab.title, .tab(WeakTab(tab)), tip: tab.fileURL?.path)
-                if tab === selected?.tab { menu.items.last?.state = .on }
+                if tab === selected?.tab { chosen = menu.items.last }
             }
         }
         menu.addItem(.separator())
         let choose = NSMenuItem(title: "ファイルを選ぶ...", action: #selector(chooseFile(_:)), keyEquivalent: "")
         choose.target = self
         menu.addItem(choose)
+        return chosen
     }
 
     private func set(_ source: Source, forMenu menu: NSMenu?) {

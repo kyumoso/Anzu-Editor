@@ -141,14 +141,6 @@ final class TypingBenchmark {
             if freshStart { wc.newTabAction() }
             let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("anzu_open_\(content)_\(freshStart).\(ext)")
             try! makeText(bytes: 1_000_000, ext: content).write(to: url, atomically: true, encoding: .utf8)
-            let profile = Process()
-            let report = NSTemporaryDirectory() + "anzu_sample.txt"
-            if ext == "csv" && content == "csv" && freshStart {
-                profile.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
-                profile.arguments = ["-n", "/usr/bin/sample", "\(ProcessInfo.processInfo.processIdentifier)", "12", "5", "-mayDie", "-file", report]
-                try? profile.run()
-                usleep(700_000)
-            }
             let open = clock {
                 wc.openFile(url: url, jumpLine: nil)
                 wc.window?.displayIfNeeded()
@@ -162,11 +154,28 @@ final class TypingBenchmark {
                 CATransaction.flush()
             }.1
             log(String(format: "  1MB の %@ を .%@ で開く (%@): %.0f ms / 色付けのやり直し %.0f ms / 末尾へ移動 %.0f ms", content, ext, freshStart ? "空のタブから" : "続けて", open, recolor, end))
-            if profile.isRunning || FileManager.default.fileExists(atPath: report) {
-                if profile.isRunning { profile.waitUntilExit() }
-                for line in ((try? String(contentsOfFile: report, encoding: .utf8)) ?? "").components(separatedBy: "\n").prefix(260) { log("PROFILE " + line.prefix(230)) }
-                try? FileManager.default.removeItem(atPath: report)
+        }
+        // 一番時間のかかっている処理を調べる。計測の開始に時間がかかるので、その間タブの切り替えを繰り返す
+        guard let csv = wc.tabs.firstIndex(where: { $0.title == "anzu_open_csv_true.csv" }) else { return }
+        let report = NSTemporaryDirectory() + "anzu_sample.txt"
+        let profile = Process()
+        profile.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
+        profile.arguments = ["-n", "/usr/bin/sample", "\(ProcessInfo.processInfo.processIdentifier)", "10", "5", "-mayDie", "-file", report]
+        guard (try? profile.run()) != nil else { return }
+        let started = Date()
+        while profile.isRunning && Date().timeIntervalSince(started) < 90 {
+            for i in [csv - 1, csv] {
+                wc.selectTab(at: i)
+                wc.window?.displayIfNeeded()
+                CATransaction.flush()
             }
+        }
+        var shown = 0
+        for line in ((try? String(contentsOfFile: report, encoding: .utf8)) ?? "").components(separatedBy: "\n") {
+            guard let r = line.range(of: "[0-9]+ ", options: .regularExpression), let count = Int(line[r].dropLast()), count >= 30, line.contains("+") else { continue }
+            log("PROFILE " + line.prefix(260))
+            shown += 1
+            if shown > 600 || line.contains("NSEventThread") { break }
         }
     }
 
@@ -233,6 +242,9 @@ final class TypingBenchmark {
         expect(win?.title == "比較 — anzu_left.txt と anzu_right.txt", "比較の題名: \(win?.title ?? "")")
         // a / b→B / c / +d / 末尾の空行
         expect(rows?.numberOfRows == 5, "比較の行数: \(rows?.numberOfRows ?? -1)")
+        func popups(in view: NSView?) -> [NSPopUpButton] { (view?.subviews ?? []).flatMap { ($0 as? NSPopUpButton).map { [$0] } ?? popups(in: $0) } }
+        let names = popups(in: win?.contentView).map { $0.titleOfSelectedItem ?? "" }
+        expect(names == ["anzu_left.txt", "anzu_right.txt"], "比べる相手の表示: \(names)")
         snapshot(win, "compare")
         // 右のタブを直すと、自動で同じになる
         wc.currentEditor.replaceAllPreservingUndo("a\nb\nc\n")
