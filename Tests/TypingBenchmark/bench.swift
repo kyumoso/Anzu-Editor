@@ -137,9 +137,18 @@ final class TypingBenchmark {
 
     /// 列ごとに色が付く CSV も、普通のテキストと同じくらいの時間で開けるか
     private func checkOpenSpeed(_ wc: MainWindowController, _ expect: (Bool, String) -> Void) {
-        for ext in ["txt", "csv"] {
-            let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("anzu_open.\(ext)")
-            try! makeText(bytes: 1_000_000, ext: ext).write(to: url, atomically: true, encoding: .utf8)
+        for (content, ext, freshStart) in [("txt", "txt", true), ("csv", "csv", true), ("csv", "log", true), ("csv", "txt", true), ("txt", "csv", true), ("csv", "csv", false)] {
+            if freshStart { wc.newTabAction() }
+            let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("anzu_open_\(content)_\(freshStart).\(ext)")
+            try! makeText(bytes: 1_000_000, ext: content).write(to: url, atomically: true, encoding: .utf8)
+            let profile = Process()
+            let report = NSTemporaryDirectory() + "anzu_sample.txt"
+            if ext == "csv" && content == "csv" && freshStart {
+                profile.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
+                profile.arguments = ["-n", "/usr/bin/sample", "\(ProcessInfo.processInfo.processIdentifier)", "12", "5", "-mayDie", "-file", report]
+                try? profile.run()
+                usleep(700_000)
+            }
             let open = clock {
                 wc.openFile(url: url, jumpLine: nil)
                 wc.window?.displayIfNeeded()
@@ -152,7 +161,12 @@ final class TypingBenchmark {
                 wc.window?.displayIfNeeded()
                 CATransaction.flush()
             }.1
-            log(String(format: "  1MB の %@ を開く: %.0f ms / 色付けのやり直し %.0f ms / 末尾へ移動 %.0f ms", ext, open, recolor, end))
+            log(String(format: "  1MB の %@ を .%@ で開く (%@): %.0f ms / 色付けのやり直し %.0f ms / 末尾へ移動 %.0f ms", content, ext, freshStart ? "空のタブから" : "続けて", open, recolor, end))
+            if profile.isRunning || FileManager.default.fileExists(atPath: report) {
+                if profile.isRunning { profile.waitUntilExit() }
+                for line in ((try? String(contentsOfFile: report, encoding: .utf8)) ?? "").components(separatedBy: "\n").prefix(260) { log("PROFILE " + line.prefix(230)) }
+                try? FileManager.default.removeItem(atPath: report)
+            }
         }
     }
 
