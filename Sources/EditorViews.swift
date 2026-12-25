@@ -1794,6 +1794,11 @@ final class FixedLineLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     private(set) var fixedLineHeight: CGFloat = 0
     private var fixedBaseline: CGFloat = 0
 
+    /// v3.28.0: CSV の列の色。nil なら色分けしない
+    var rainbow: RainbowColumns? { didSet { rainbowLine = nil } }
+    /// 直前に描いた行の列の範囲。1 行の中で何度も呼ばれるので覚えておく
+    private var rainbowLine: (range: NSRange, columns: [NSRange])?
+
     override init() {
         super.init()
         delegate = self
@@ -1818,6 +1823,41 @@ final class FixedLineLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         fixedLineHeight = ceil(max(defaultLineHeight(for: baseFont), defaultLineHeight(for: fallback)))
         let glyphHeight = baseFont.ascender - baseFont.descender
         fixedBaseline = round((fixedLineHeight - glyphHeight) * 0.5 + baseFont.ascender)
+    }
+
+    override func processEditing(for textStorage: NSTextStorage, edited editMask: NSTextStorageEditActions, range newCharRange: NSRange, changeInLength delta: Int, invalidatedRange invalidatedCharRange: NSRange) {
+        rainbowLine = nil
+        super.processEditing(for: textStorage, edited: editMask, range: newCharRange, changeInLength: delta, invalidatedRange: invalidatedCharRange)
+    }
+
+    func layoutManager(_ layoutManager: NSLayoutManager,
+                       shouldUseTemporaryAttributes attrs: [NSAttributedString.Key: Any] = [:],
+                       forDrawingToScreen toScreen: Bool,
+                       atCharacterIndex charIndex: Int,
+                       effectiveRange: NSRangePointer?) -> [NSAttributedString.Key: Any]? {
+        guard let rainbow = rainbow, let storage = textStorage, charIndex < storage.length else { return attrs }
+        let text = storage.mutableString
+        if rainbowLine == nil || !NSLocationInRange(charIndex, rainbowLine!.range) {
+            let line = text.lineRange(for: NSRange(location: charIndex, length: 0))
+            rainbowLine = (line, rainbow.columns(of: line, in: text))
+        }
+        let columns = rainbowLine!.columns
+        // charIndex を含む列を二分探索で探す
+        var low = 0, high = columns.count - 1
+        while low < high {
+            let mid = (low + high) / 2
+            if NSMaxRange(columns[mid]) <= charIndex { low = mid + 1 } else { high = mid }
+        }
+        var run = NSRange()
+        let own = storage.attribute(.foregroundColor, at: charIndex, effectiveRange: &run) as? NSColor
+        if let given = effectiveRange {
+            let narrowed = NSIntersectionRange(NSIntersectionRange(given.pointee, run), columns[low])
+            if narrowed.length > 0 { given.pointee = narrowed }
+        }
+        guard own == nil || own == rainbow.baseColor else { return attrs }
+        var result = attrs
+        result[.foregroundColor] = rainbow.palette[low % rainbow.palette.count]
+        return result
     }
 
     func layoutManager(_ layoutManager: NSLayoutManager,

@@ -1322,6 +1322,11 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
     private func refreshHighlightingOnly() {
         guard let storage = sharedTextStorage else { return }
         _ = textTracker.takePendingRange()
+        let rainbow = RainbowColumns(fileURL: activeTab.fileURL, enabled: activeTab.rainbowCSV)
+        for case let tv? in [textView, splitTextView] {
+            (tv.layoutManager as? FixedLineLayoutManager)?.rainbow = rainbow
+            tv.needsDisplay = true
+        }
         SyntaxHighlighter.highlight(
             textStorage: storage,
             fileURL: activeTab.fileURL,

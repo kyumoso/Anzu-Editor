@@ -94,6 +94,37 @@ final class TypingBenchmark {
         return view.subviews.lazy.compactMap { self.table(in: $0) }.first
     }
 
+    /// CSV の列の色が、編集や検索結果の強調と合っているか
+    private func checkRainbow(_ wc: MainWindowController, _ expect: (Bool, String) -> Void) {
+        let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("anzu_rainbow.csv")
+        try! "a,\"b,c\",d\r\n1,2,3\r\n".write(to: url, atomically: true, encoding: .utf8)
+        wc.openFile(url: url, jumpLine: nil)
+        let tv = wc.currentEditor
+        guard let lm = tv.layoutManager as? FixedLineLayoutManager, let palette = lm.rainbow?.palette else { expect(false, "CSV の色分けがない"); return }
+        func column(at index: Int) -> Int? {
+            var range = NSRange(location: 0, length: tv.textStorage!.length)
+            let color = lm.layoutManager(lm, shouldUseTemporaryAttributes: [:], forDrawingToScreen: true, atCharacterIndex: index, effectiveRange: &range)?[.foregroundColor] as? NSColor
+            expect(NSLocationInRange(index, range), "色の範囲 \(index) \(range)")
+            return color.flatMap { palette.firstIndex(of: $0) }
+        }
+        func columns(_ text: String) -> [Int?] { (0..<(text as NSString).length).map { column(at: $0) } }
+        tv.setSelectedRange(NSRange(location: 0, length: 0))
+        expect(columns("a,\"b,c\",d") == [0, 0, 1, 1, 1, 1, 1, 1, 2], "列の色: \(columns("a,\"b,c\",d"))")
+        expect(column(at: 13) == 1, "2 行目の列の色")
+        // 引用符を消すと、同じ行の後ろの列も変わる
+        tv.insertText("", replacementRange: NSRange(location: 2, length: 1))
+        expect(columns("a,b,") == [0, 0, 1, 1] && column(at: 4) == 2, "編集後の列の色")
+        // 検索結果の色は列の色より優先する
+        SearchState.shared.config.query = "2"
+        SearchState.shared.config.matchMode = .normal
+        tv.onFunctionKeyPressed?(5, [])
+        expect(column(at: 12) == nil, "検索結果の色")
+        SearchState.shared.config.query = ""
+        tv.onFunctionKeyPressed?(5, [])
+        wc.activeTab.markSaved()
+        log("  CSV の列の色: 確認済み")
+    }
+
     /// 列ごとに色が付く CSV も、普通のテキストと同じくらいの時間で開けるか
     private func checkOpenSpeed(_ wc: MainWindowController, _ expect: (Bool, String) -> Void) {
         for ext in ["txt", "csv"] {
@@ -250,6 +281,7 @@ final class TypingBenchmark {
         checkCodeEditing(wc, expect)
         checkComparison(wc, expect)
         checkSidebar(wc, expect)
+        checkRainbow(wc, expect)
         checkOpenSpeed(wc, expect)
         log(failures == 0 ? "すべて一致" : "\(failures) 件の不一致")
         exit(failures == 0 ? 0 : 1)

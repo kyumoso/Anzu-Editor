@@ -99,6 +99,60 @@ enum URLDetector {
     }
 }
 
+/// CSV / TSV の列ごとの色分け。本文の属性は変えず、レイアウトマネージャーが描く直前に色を渡す
+struct RainbowColumns {
+    let delimiter: unichar
+    let palette: [NSColor]
+    /// 検索結果や対括弧など、別の色が付いている文字はその色を優先する
+    let baseColor: NSColor
+
+    private static let maxLineLength = 400_000
+
+    init?(fileURL: URL?, enabled: Bool) {
+        let ext = fileURL?.pathExtension.lowercased() ?? ""
+        guard enabled || ext == "csv" || ext == "tsv" else { return nil }
+        delimiter = ext == "tsv" ? 0x0009 : 0x002C
+        let textSpec = PreferencesManager.shared.prefs.spec(for: .text)
+        let isDark = (0.299 * textSpec.bg.r + 0.587 * textSpec.bg.g + 0.114 * textSpec.bg.b) < 0.45
+        baseColor = textSpec.fg.nsColor
+        palette = isDark ? [
+            NSColor(srgbRed: 0.92, green: 0.92, blue: 0.95, alpha: 1.0),
+            NSColor(srgbRed: 0.45, green: 0.78, blue: 1.00, alpha: 1.0),
+            NSColor(srgbRed: 0.55, green: 0.90, blue: 0.58, alpha: 1.0),
+            NSColor(srgbRed: 1.00, green: 0.75, blue: 0.40, alpha: 1.0),
+            NSColor(srgbRed: 0.92, green: 0.58, blue: 0.95, alpha: 1.0),
+            NSColor(srgbRed: 0.45, green: 0.92, blue: 0.88, alpha: 1.0)
+        ] : [
+            NSColor(srgbRed: 0.10, green: 0.12, blue: 0.16, alpha: 1.0),
+            NSColor(srgbRed: 0.04, green: 0.36, blue: 0.76, alpha: 1.0),
+            NSColor(srgbRed: 0.08, green: 0.50, blue: 0.20, alpha: 1.0),
+            NSColor(srgbRed: 0.72, green: 0.30, blue: 0.04, alpha: 1.0),
+            NSColor(srgbRed: 0.52, green: 0.12, blue: 0.66, alpha: 1.0),
+            NSColor(srgbRed: 0.04, green: 0.48, blue: 0.52, alpha: 1.0)
+        ]
+    }
+
+    /// line の各列の範囲。区切り文字は、その左の列に含める
+    func columns(of line: NSRange, in text: NSString) -> [NSRange] {
+        let length = min(line.length, Self.maxLineLength)
+        var buffer = [unichar](repeating: 0, count: length)
+        text.getCharacters(&buffer, range: NSRange(location: line.location, length: length))
+        var result: [NSRange] = []
+        var inQuotes = false
+        var start = 0
+        for (i, u) in buffer.enumerated() {
+            if u == 0x0022 {
+                inQuotes.toggle()
+            } else if u == delimiter && !inQuotes {
+                result.append(NSRange(location: line.location + start, length: i + 1 - start))
+                start = i + 1
+            }
+        }
+        result.append(NSRange(location: line.location + start, length: line.length - start))
+        return result
+    }
+}
+
 enum SyntaxHighlighter {
     static let autoURLAttributeKey = NSAttributedString.Key("AnzuAutoDetectedURL")
     private static let bracketPairs: [(open: unichar, close: unichar)] = [
@@ -236,51 +290,8 @@ enum SyntaxHighlighter {
 
         // 1. CSV / TSV Rainbow Column Mode
         if rainbowCSV || ext == "csv" || ext == "tsv" {
-            let delimUnit: unichar = (ext == "tsv") ? 0x0009 : 0x002C
-            let palette: [NSColor] = isDark ? [
-                NSColor(srgbRed: 0.92, green: 0.92, blue: 0.95, alpha: 1.0),
-                NSColor(srgbRed: 0.45, green: 0.78, blue: 1.00, alpha: 1.0),
-                NSColor(srgbRed: 0.55, green: 0.90, blue: 0.58, alpha: 1.0),
-                NSColor(srgbRed: 1.00, green: 0.75, blue: 0.40, alpha: 1.0),
-                NSColor(srgbRed: 0.92, green: 0.58, blue: 0.95, alpha: 1.0),
-                NSColor(srgbRed: 0.45, green: 0.92, blue: 0.88, alpha: 1.0)
-            ] : [
-                NSColor(srgbRed: 0.10, green: 0.12, blue: 0.16, alpha: 1.0),
-                NSColor(srgbRed: 0.04, green: 0.36, blue: 0.76, alpha: 1.0),
-                NSColor(srgbRed: 0.08, green: 0.50, blue: 0.20, alpha: 1.0),
-                NSColor(srgbRed: 0.72, green: 0.30, blue: 0.04, alpha: 1.0),
-                NSColor(srgbRed: 0.52, green: 0.12, blue: 0.66, alpha: 1.0),
-                NSColor(srgbRed: 0.04, green: 0.48, blue: 0.52, alpha: 1.0)
-            ]
-
-            var idx = 0
-            let upper = syntaxRange.length
-            while idx < upper {
-                let lr = nsStr.lineRange(for: NSRange(location: idx, length: 0))
-                let lineEnd = min(NSMaxRange(lr), upper)
-                var colIdx = 0
-                var inQuotes = false
-                var segStart = lr.location
-                var pos = lr.location
-
-                while pos < lineEnd {
-                    let u = nsStr.character(at: pos)
-                    if u == 0x0022 {
-                        inQuotes.toggle()
-                    } else if u == delimUnit && !inQuotes {
-                        if pos > segStart {
-                            textStorage.addAttribute(.foregroundColor, value: palette[colIdx % palette.count], range: NSRange(location: segStart, length: pos - segStart))
-                        }
-                        colIdx += 1
-                        segStart = pos + 1
-                    }
-                    pos += 1
-                }
-                if segStart < lineEnd {
-                    textStorage.addAttribute(.foregroundColor, value: palette[colIdx % palette.count], range: NSRange(location: segStart, length: lineEnd - segStart))
-                }
-                idx = NSMaxRange(lr)
-            }
+            // v3.28.0: 列の色は RainbowColumns が、画面に出る行だけ描くときに決める。
+            // 以前は全部の列に色の属性を付けていたため、開くだけで長い時間がかかっていた
         } else if ext == "md" || ext == "markdown" {
             applyRegex("^#{1,6}\\s+.*$", to: textStorage, in: syntaxRange, color: isDark ? .systemOrange : NSColor(srgbRed: 0.76, green: 0.26, blue: 0.06, alpha: 1.0), font: boldFont, anchorsMatchLines: true)
             applyRegex("`[^`\\n]+`", to: textStorage, in: syntaxRange, color: isDark ? .systemTeal : NSColor(srgbRed: 0.06, green: 0.44, blue: 0.50, alpha: 1.0), font: nil)
