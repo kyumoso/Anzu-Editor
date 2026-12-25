@@ -3,7 +3,7 @@ set -e
 
 cd "$(dirname "$0")"
 
-VERSION="3.27.1"
+VERSION="3.28.0"
 MIN_MACOS="13.0"
 
 # v3.26.0: 配布用ビルド (GitHub Actions が使用)。
@@ -137,23 +137,7 @@ for arch in $ARCHS; do
         -target "${arch}-apple-macos${MIN_MACOS}" \
         -import-objc-header RustGrepCore/anzu_grep_core.h \
         -Xlinker -dead_strip \
-        Sources/Models.swift \
-        Sources/TextTracker.swift \
-        Sources/SearchAndMacro.swift \
-        Sources/EditorViews.swift \
-        Sources/CSVTableView.swift \
-        Sources/SyntaxAndMarkdown.swift \
-        Sources/DevUtilityWindow.swift \
-        Sources/SakuraDialogs.swift \
-        Sources/LineDiff.swift \
-        Sources/DiffWindow.swift \
-        Sources/PrintSupport.swift \
-        Sources/MainWindowController.swift \
-        Sources/Updater.swift \
-        Sources/UpdateController.swift \
-        Sources/SessionStore.swift \
-        Sources/SessionController.swift \
-        Sources/main.swift \
+        Sources/*.swift \
         "$ARCH_RUST_LIB" \
         -framework Cocoa \
         -framework WebKit \

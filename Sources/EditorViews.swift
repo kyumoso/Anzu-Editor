@@ -696,6 +696,7 @@ final class SakuraTabItemView: NSView {
     var onDragHorizontal: ((Int, CGFloat) -> Void)?
     var onDragFinished: (() -> Void)?
     var onCloseOthers: ((Int) -> Void)?
+    var onCompare: ((Int) -> Void)?
     var onCopyFullPath: ((Int) -> Void)?
     var onRevealInFinder: ((Int) -> Void)?
     var onOpenInTerminal: ((Int) -> Void)?
@@ -902,6 +903,7 @@ final class SakuraTabItemView: NSView {
 
     @objc private func closeTapped() { onClose?(index) }
     @objc private func detachTapped() { onDetach?(index) }
+    @objc private func compareTapped() { onCompare?(index) }
     @objc private func closeOthersTapped() { onCloseOthers?(index) }
     @objc private func copyFullPathTapped() { onCopyFullPath?(index) }
     @objc private func revealInFinderTapped() { onRevealInFinder?(index) }
@@ -923,6 +925,10 @@ final class SakuraTabItemView: NSView {
         pTerm.target = self; pTerm.isEnabled = hasFileURL
         m.addItem(pTerm)
 
+        m.addItem(.separator())
+        let c = NSMenuItem(title: "表示中のタブと比較", action: #selector(compareTapped), keyEquivalent: "")
+        c.target = self; c.isEnabled = !isSelected
+        m.addItem(c)
         m.addItem(.separator())
         let d = NSMenuItem(title: "このタブを別ウィンドウへ切り出す", action: #selector(detachTapped), keyEquivalent: "")
         d.target = self
@@ -1030,6 +1036,7 @@ final class ModernTabBarView: NSView {
     var onMoveTab: ((Int, Int) -> Void)?
     var onDropFileURLs: (([URL]) -> Void)?
     var onCloseOtherTabs: ((Int) -> Void)?
+    var onCompareTab: ((Int) -> Void)?
     var onCopyFullPathTab: ((Int) -> Void)?
     var onRevealInFinderTab: ((Int) -> Void)?
     var onOpenInTerminalTab: ((Int) -> Void)?
@@ -1141,6 +1148,7 @@ final class ModernTabBarView: NSView {
                 v.onTryDockToOtherWindow = { [weak self] idx, pt in self?.onTryDockTabToOtherWindow?(idx, pt) ?? false }
                 v.onDragHorizontal = { [weak self] idx, screenX in self?.handleTabHorizontalDrag(fromIndex: idx, screenX: screenX) }
                 v.onDragFinished = { [weak self] in self?.needsLayout = true }
+                v.onCompare = { [weak self] idx in self?.onCompareTab?(idx) }
                 v.onCloseOthers = { [weak self] idx in self?.onCloseOtherTabs?(idx) }
                 v.onCopyFullPath = { [weak self] idx in self?.onCopyFullPathTab?(idx) }
                 v.onRevealInFinder = { [weak self] idx in self?.onRevealInFinderTab?(idx) }
@@ -1786,6 +1794,11 @@ final class FixedLineLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     private(set) var fixedLineHeight: CGFloat = 0
     private var fixedBaseline: CGFloat = 0
 
+    /// v3.28.0: CSV の列の色。nil なら色分けしない
+    var rainbow: RainbowColumns? { didSet { rainbowLine = nil } }
+    /// 直前に描いた行の列の範囲。1 行の中で何度も呼ばれるので覚えておく
+    private var rainbowLine: (range: NSRange, columns: [NSRange])?
+
     override init() {
         super.init()
         delegate = self
@@ -1810,6 +1823,41 @@ final class FixedLineLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         fixedLineHeight = ceil(max(defaultLineHeight(for: baseFont), defaultLineHeight(for: fallback)))
         let glyphHeight = baseFont.ascender - baseFont.descender
         fixedBaseline = round((fixedLineHeight - glyphHeight) * 0.5 + baseFont.ascender)
+    }
+
+    override func processEditing(for textStorage: NSTextStorage, edited editMask: NSTextStorageEditActions, range newCharRange: NSRange, changeInLength delta: Int, invalidatedRange invalidatedCharRange: NSRange) {
+        rainbowLine = nil
+        super.processEditing(for: textStorage, edited: editMask, range: newCharRange, changeInLength: delta, invalidatedRange: invalidatedCharRange)
+    }
+
+    func layoutManager(_ layoutManager: NSLayoutManager,
+                       shouldUseTemporaryAttributes attrs: [NSAttributedString.Key: Any] = [:],
+                       forDrawingToScreen toScreen: Bool,
+                       atCharacterIndex charIndex: Int,
+                       effectiveRange: NSRangePointer?) -> [NSAttributedString.Key: Any]? {
+        guard let rainbow = rainbow, let storage = textStorage, charIndex < storage.length else { return attrs }
+        let text = storage.mutableString
+        if rainbowLine == nil || !NSLocationInRange(charIndex, rainbowLine!.range) {
+            let line = text.lineRange(for: NSRange(location: charIndex, length: 0))
+            rainbowLine = (line, rainbow.columns(of: line, in: text))
+        }
+        let columns = rainbowLine!.columns
+        // charIndex を含む列を二分探索で探す
+        var low = 0, high = columns.count - 1
+        while low < high {
+            let mid = (low + high) / 2
+            if NSMaxRange(columns[mid]) <= charIndex { low = mid + 1 } else { high = mid }
+        }
+        var run = NSRange()
+        let own = storage.attribute(.foregroundColor, at: charIndex, effectiveRange: &run) as? NSColor
+        if let given = effectiveRange {
+            let narrowed = NSIntersectionRange(NSIntersectionRange(given.pointee, run), columns[low])
+            if narrowed.length > 0 { given.pointee = narrowed }
+        }
+        guard own == nil || own == rainbow.baseColor else { return attrs }
+        var result = attrs
+        result[.foregroundColor] = rainbow.palette[low % rainbow.palette.count]
+        return result
     }
 
     func layoutManager(_ layoutManager: NSLayoutManager,
@@ -2385,7 +2433,28 @@ final class AnzuTextView: NSTextView {
             boxSelection = nil; boxAnchor = nil; boxCursor = nil
         }
         let nl = (activeTab?.lineEnding == .lf) ? "\n" : "\r\n"
-        super.insertText(nl, replacementRange: selectedRange())
+        let sel = selectedRange()
+        let ext = activeTab?.fileURL?.pathExtension.lowercased() ?? ""
+        guard PreferencesManager.shared.autoIndentsNewline, AutoIndent.isEnabled(forExtension: ext) else {
+            super.insertText(nl, replacementRange: sel)
+            return
+        }
+        // v3.28.0: 前の行の字下げを引き継ぎ、開き括弧の後ろでは 1 段深くする
+        let ns = string as NSString
+        let lineStart = ns.lineRange(for: NSRange(location: sel.location, length: 0)).location
+        var contentsEnd = 0
+        ns.getLineStart(nil, end: nil, contentsEnd: &contentsEnd, for: NSRange(location: NSMaxRange(sel), length: 0))
+        let inserted = AutoIndent.newline(
+            before: ns.substring(with: NSRange(location: lineStart, length: sel.location - lineStart)),
+            after: ns.substring(with: NSRange(location: NSMaxRange(sel), length: max(0, contentsEnd - NSMaxRange(sel)))),
+            newline: nl,
+            unit: AutoIndent.unit(in: ns),
+            ext: ext
+        )
+        super.insertText(inserted.text, replacementRange: sel)
+        if inserted.caretOffset < (inserted.text as NSString).length {
+            setSelectedRange(NSRange(location: sel.location + inserted.caretOffset, length: 0))
+        }
     }
 
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
@@ -2420,7 +2489,25 @@ final class AnzuTextView: NSTextView {
             insertIntoBoxSelection(box, text: str)
             return
         }
+        if ["}", ")", "]"].contains(str), !hasMarkedText(), let range = rangeForDedent(closing: str) {
+            super.insertText(range.indent + str, replacementRange: range.whitespace)
+            return
+        }
         super.insertText(insertString, replacementRange: replacementRange)
+    }
+
+    /// 空白だけの行で閉じ括弧を打ったとき、開き括弧の行に字下げをそろえる
+    private func rangeForDedent(closing: String) -> (whitespace: NSRange, indent: String)? {
+        let ext = activeTab?.fileURL?.pathExtension ?? ""
+        let sel = selectedRange()
+        guard PreferencesManager.shared.autoIndentsNewline, CodeLanguage.forExtension(ext) != nil, sel.length == 0 else { return nil }
+        let ns = string as NSString
+        let lineStart = ns.lineRange(for: NSRange(location: sel.location, length: 0)).location
+        let whitespace = NSRange(location: lineStart, length: sel.location - lineStart)
+        let current = ns.substring(with: whitespace)
+        guard !current.isEmpty, current.allSatisfy({ $0 == " " || $0 == "\t" }),
+              let indent = AutoIndent.closingIndent(for: closing, in: ns, at: lineStart), indent != current else { return nil }
+        return (whitespace, indent)
     }
 
     private func stepColumnByCharacter(in lineStr: String, fromCol: Int, delta: Int) -> Int {
@@ -2907,6 +2994,39 @@ final class AnzuTextView: NSTextView {
             setSelectedRange(caret)
             scrollRangeToVisible(caret)
         }
+    }
+
+    /// v3.28.0: 選択した行 (選択がなければ現在行) のコメントを付け外しする
+    func toggleCommentOnSelectedLines() {
+        boxSelection = nil; boxAnchor = nil; boxCursor = nil
+        let ns = string as NSString
+        let sel = selectedRange()
+        // 次の行の先頭で終わる選択では、その行を含めない
+        let target = NSRange(location: sel.location, length: sel.length > 0 ? sel.length - 1 : 0)
+        var start = 0
+        var contentsEnd = 0
+        ns.getLineStart(&start, end: nil, contentsEnd: &contentsEnd, for: target)
+        let block = NSRange(location: start, length: contentsEnd - start)
+        let old = ns.substring(with: block)
+        let sep = old.contains("\r\n") ? "\r\n" : "\n"
+        let oldLines = old.components(separatedBy: sep)
+        let firstLine = oldLines.first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) ?? ""
+        guard let style = CommentToggle.style(forExtension: activeTab?.fileURL?.pathExtension ?? "", firstLine: firstLine) else {
+            NSSound.beep()
+            return
+        }
+        let new = CommentToggle.toggle(oldLines, style: style).joined(separator: sep)
+        guard new != old, shouldChangeText(in: block, replacementString: new) else { return }
+        replaceCharacters(in: block, with: new)
+        didChangeText()
+        let newLength = (new as NSString).length
+        if sel.length > 0 {
+            setSelectedRange(NSRange(location: start, length: newLength))
+        } else {
+            // カーソルは、行末からの距離を保つ
+            setSelectedRange(NSRange(location: max(start, start + newLength - (contentsEnd - min(sel.location, contentsEnd))), length: 0))
+        }
+        onTextModified?()
     }
 
     func insertCurrentTimestamp(isoFormat: Bool = false) {

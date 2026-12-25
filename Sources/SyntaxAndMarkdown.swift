@@ -99,6 +99,60 @@ enum URLDetector {
     }
 }
 
+/// CSV / TSV の列ごとの色分け。本文の属性は変えず、レイアウトマネージャーが描く直前に色を渡す
+struct RainbowColumns {
+    let delimiter: unichar
+    let palette: [NSColor]
+    /// 検索結果や対括弧など、別の色が付いている文字はその色を優先する
+    let baseColor: NSColor
+
+    private static let maxLineLength = 400_000
+
+    init?(fileURL: URL?, enabled: Bool) {
+        let ext = fileURL?.pathExtension.lowercased() ?? ""
+        guard enabled || ext == "csv" || ext == "tsv" else { return nil }
+        delimiter = ext == "tsv" ? 0x0009 : 0x002C
+        let textSpec = PreferencesManager.shared.prefs.spec(for: .text)
+        let isDark = (0.299 * textSpec.bg.r + 0.587 * textSpec.bg.g + 0.114 * textSpec.bg.b) < 0.45
+        baseColor = textSpec.fg.nsColor
+        palette = isDark ? [
+            NSColor(srgbRed: 0.92, green: 0.92, blue: 0.95, alpha: 1.0),
+            NSColor(srgbRed: 0.45, green: 0.78, blue: 1.00, alpha: 1.0),
+            NSColor(srgbRed: 0.55, green: 0.90, blue: 0.58, alpha: 1.0),
+            NSColor(srgbRed: 1.00, green: 0.75, blue: 0.40, alpha: 1.0),
+            NSColor(srgbRed: 0.92, green: 0.58, blue: 0.95, alpha: 1.0),
+            NSColor(srgbRed: 0.45, green: 0.92, blue: 0.88, alpha: 1.0)
+        ] : [
+            NSColor(srgbRed: 0.10, green: 0.12, blue: 0.16, alpha: 1.0),
+            NSColor(srgbRed: 0.04, green: 0.36, blue: 0.76, alpha: 1.0),
+            NSColor(srgbRed: 0.08, green: 0.50, blue: 0.20, alpha: 1.0),
+            NSColor(srgbRed: 0.72, green: 0.30, blue: 0.04, alpha: 1.0),
+            NSColor(srgbRed: 0.52, green: 0.12, blue: 0.66, alpha: 1.0),
+            NSColor(srgbRed: 0.04, green: 0.48, blue: 0.52, alpha: 1.0)
+        ]
+    }
+
+    /// line の各列の範囲。区切り文字は、その左の列に含める
+    func columns(of line: NSRange, in text: NSString) -> [NSRange] {
+        let length = min(line.length, Self.maxLineLength)
+        var buffer = [unichar](repeating: 0, count: length)
+        text.getCharacters(&buffer, range: NSRange(location: line.location, length: length))
+        var result: [NSRange] = []
+        var inQuotes = false
+        var start = 0
+        for (i, u) in buffer.enumerated() {
+            if u == 0x0022 {
+                inQuotes.toggle()
+            } else if u == delimiter && !inQuotes {
+                result.append(NSRange(location: line.location + start, length: i + 1 - start))
+                start = i + 1
+            }
+        }
+        result.append(NSRange(location: line.location + start, length: line.length - start))
+        return result
+    }
+}
+
 enum SyntaxHighlighter {
     static let autoURLAttributeKey = NSAttributedString.Key("AnzuAutoDetectedURL")
     private static let bracketPairs: [(open: unichar, close: unichar)] = [
@@ -150,7 +204,7 @@ enum SyntaxHighlighter {
     private static let smallDocumentUTF16Length = 50_000
 
     /// 色付けの結果がその行だけで決まるなら true。
-    /// HTML のタグや Markdown のリンク、正規表現での検索は行をまたぐことがあるため、全体を見る必要がある
+    /// HTML のタグや Markdown のリンク、ソースの範囲コメント、正規表現での検索は行をまたぐことがあるため、全体を見る必要がある
     private static func isLineLocal(fileURL: URL?, rainbowCSV: Bool) -> Bool {
         let cfg = SearchState.shared.config
         if PreferencesManager.shared.prefs.spec(for: .searchHit).visible && cfg.highlightAll && !cfg.query.isEmpty {
@@ -158,7 +212,9 @@ enum SyntaxHighlighter {
             if cfg.matchMode == .regex || query.contains(where: { $0.isNewline }) { return false }
         }
         if rainbowCSV { return true }
-        return !["md", "markdown", "html", "htm", "xml"].contains(fileURL?.pathExtension.lowercased() ?? "")
+        let ext = fileURL?.pathExtension.lowercased() ?? ""
+        if let language = CodeLanguage.forExtension(ext) { return !language.hasMultilineTokens }
+        return !["md", "markdown", "html", "htm", "xml"].contains(ext)
     }
 
     /// 編集された行だけを色付けする。行をまたぐ色付けが古いまま残る可能性があるときは false を返すので、
@@ -181,9 +237,10 @@ enum SyntaxHighlighter {
     }
 
     /// Full syntax + emphasis + search-hit pass (tab switch, theme/zoom, search change, and multi-line syntax after typing pauses).
-    static func highlight(textStorage: NSTextStorage, fileURL: URL?, rainbowCSV: Bool, selectedRange: NSRange, fontSizeOverride: CGFloat? = nil) {
+    /// isFreshText: 本文を入れ替えた直後で、残しておきたいレイアウトがないとき true
+    static func highlight(textStorage: NSTextStorage, fileURL: URL?, rainbowCSV: Bool, selectedRange: NSRange, fontSizeOverride: CGFloat? = nil, isFreshText: Bool = false) {
         removeCursorOverlays(textStorage: textStorage)
-        highlight(lines: NSRange(location: 0, length: textStorage.length), of: textStorage, fileURL: fileURL, rainbowCSV: rainbowCSV, fontSizeOverride: fontSizeOverride)
+        highlight(lines: NSRange(location: 0, length: textStorage.length), of: textStorage, fileURL: fileURL, rainbowCSV: rainbowCSV, fontSizeOverride: fontSizeOverride, isFreshText: isFreshText)
         updateCursorOverlays(textStorage: textStorage, selectedRange: selectedRange, fontSizeOverride: fontSizeOverride)
     }
 
@@ -199,7 +256,7 @@ enum SyntaxHighlighter {
     }
 
     /// lines (行の境界にそろえた範囲) の属性を作り直す
-    private static func highlight(lines: NSRange, of liveStorage: NSTextStorage, fileURL: URL?, rainbowCSV: Bool, fontSizeOverride: CGFloat?) {
+    private static func highlight(lines: NSRange, of liveStorage: NSTextStorage, fileURL: URL?, rainbowCSV: Bool, fontSizeOverride: CGFloat?, isFreshText: Bool = false) {
         guard lines.length > 0 else { return }
         let fullText = liveStorage.mutableString.substring(with: lines)
         let nsStr = fullText as NSString
@@ -234,51 +291,8 @@ enum SyntaxHighlighter {
 
         // 1. CSV / TSV Rainbow Column Mode
         if rainbowCSV || ext == "csv" || ext == "tsv" {
-            let delimUnit: unichar = (ext == "tsv") ? 0x0009 : 0x002C
-            let palette: [NSColor] = isDark ? [
-                NSColor(srgbRed: 0.92, green: 0.92, blue: 0.95, alpha: 1.0),
-                NSColor(srgbRed: 0.45, green: 0.78, blue: 1.00, alpha: 1.0),
-                NSColor(srgbRed: 0.55, green: 0.90, blue: 0.58, alpha: 1.0),
-                NSColor(srgbRed: 1.00, green: 0.75, blue: 0.40, alpha: 1.0),
-                NSColor(srgbRed: 0.92, green: 0.58, blue: 0.95, alpha: 1.0),
-                NSColor(srgbRed: 0.45, green: 0.92, blue: 0.88, alpha: 1.0)
-            ] : [
-                NSColor(srgbRed: 0.10, green: 0.12, blue: 0.16, alpha: 1.0),
-                NSColor(srgbRed: 0.04, green: 0.36, blue: 0.76, alpha: 1.0),
-                NSColor(srgbRed: 0.08, green: 0.50, blue: 0.20, alpha: 1.0),
-                NSColor(srgbRed: 0.72, green: 0.30, blue: 0.04, alpha: 1.0),
-                NSColor(srgbRed: 0.52, green: 0.12, blue: 0.66, alpha: 1.0),
-                NSColor(srgbRed: 0.04, green: 0.48, blue: 0.52, alpha: 1.0)
-            ]
-
-            var idx = 0
-            let upper = syntaxRange.length
-            while idx < upper {
-                let lr = nsStr.lineRange(for: NSRange(location: idx, length: 0))
-                let lineEnd = min(NSMaxRange(lr), upper)
-                var colIdx = 0
-                var inQuotes = false
-                var segStart = lr.location
-                var pos = lr.location
-
-                while pos < lineEnd {
-                    let u = nsStr.character(at: pos)
-                    if u == 0x0022 {
-                        inQuotes.toggle()
-                    } else if u == delimUnit && !inQuotes {
-                        if pos > segStart {
-                            textStorage.addAttribute(.foregroundColor, value: palette[colIdx % palette.count], range: NSRange(location: segStart, length: pos - segStart))
-                        }
-                        colIdx += 1
-                        segStart = pos + 1
-                    }
-                    pos += 1
-                }
-                if segStart < lineEnd {
-                    textStorage.addAttribute(.foregroundColor, value: palette[colIdx % palette.count], range: NSRange(location: segStart, length: lineEnd - segStart))
-                }
-                idx = NSMaxRange(lr)
-            }
+            // v3.28.0: 列の色は RainbowColumns が、画面に出る行だけ描くときに決める。
+            // 以前は全部の列に色の属性を付けていたため、開くだけで長い時間がかかっていた
         } else if ext == "md" || ext == "markdown" {
             applyRegex("^#{1,6}\\s+.*$", to: textStorage, in: syntaxRange, color: isDark ? .systemOrange : NSColor(srgbRed: 0.76, green: 0.26, blue: 0.06, alpha: 1.0), font: boldFont, anchorsMatchLines: true)
             applyRegex("`[^`\\n]+`", to: textStorage, in: syntaxRange, color: isDark ? .systemTeal : NSColor(srgbRed: 0.06, green: 0.44, blue: 0.50, alpha: 1.0), font: nil)
@@ -288,7 +302,26 @@ enum SyntaxHighlighter {
             applyRegex("</?[a-zA-Z0-9:-]+[^>]*>", to: textStorage, in: syntaxRange, color: isDark ? NSColor(srgbRed: 0.45, green: 0.75, blue: 1.0, alpha: 1.0) : NSColor(srgbRed: 0.05, green: 0.35, blue: 0.75, alpha: 1.0), font: nil)
             applyRegex("\"[^\"]*\"", to: textStorage, in: syntaxRange, color: isDark ? NSColor(srgbRed: 0.62, green: 0.88, blue: 0.55, alpha: 1.0) : NSColor(srgbRed: 0.10, green: 0.50, blue: 0.18, alpha: 1.0), font: nil)
             applyRegex("<!--[\\s\\S]*?-->", to: textStorage, in: syntaxRange, color: .systemGray, font: nil)
-        } else if ["json", "js", "ts", "py", "sql", "sh", "swift", "log"].contains(ext) {
+        } else if let language = CodeLanguage.forExtension(ext) {
+            // v3.28.0: 文字列とコメントを順に読み分ける (以前は「i--」の後ろもコメントの色になっていた)
+            let target = NSRange(location: lines.location, length: syntaxRange.length)
+            let keywordColor = isDark ? NSColor(srgbRed: 0.95, green: 0.55, blue: 0.78, alpha: 1.0) : NSColor(srgbRed: 0.60, green: 0.08, blue: 0.48, alpha: 1.0)
+            for token in language.tokens(in: liveStorage.mutableString, range: target) {
+                let r = NSIntersectionRange(token.range, target)
+                guard r.length > 0 else { continue }
+                let color: NSColor
+                switch token.kind {
+                case .keyword: color = keywordColor
+                case .string: color = isDark ? NSColor(srgbRed: 0.62, green: 0.88, blue: 0.55, alpha: 1.0) : NSColor(srgbRed: 0.10, green: 0.50, blue: 0.18, alpha: 1.0)
+                case .comment: color = .systemGray
+                case .annotation: color = isDark ? NSColor(srgbRed: 0.90, green: 0.80, blue: 0.45, alpha: 1.0) : NSColor(srgbRed: 0.52, green: 0.40, blue: 0.02, alpha: 1.0)
+                case .tag: color = isDark ? NSColor(srgbRed: 0.45, green: 0.75, blue: 1.0, alpha: 1.0) : NSColor(srgbRed: 0.05, green: 0.35, blue: 0.75, alpha: 1.0)
+                }
+                let local = NSRange(location: r.location - lines.location, length: r.length)
+                textStorage.addAttribute(.foregroundColor, value: color, range: local)
+                if token.kind == .keyword { textStorage.addAttribute(.font, value: boldFont, range: local) }
+            }
+        } else if ext == "log" {
             applyRegex("\\b(func|let|var|if|else|for|while|return|import|class|struct|SELECT|FROM|WHERE|INSERT|UPDATE|DELETE|JOIN|AND|OR|true|false|null|None|def)\\b", to: textStorage, in: syntaxRange, color: isDark ? NSColor(srgbRed: 0.95, green: 0.55, blue: 0.78, alpha: 1.0) : NSColor(srgbRed: 0.60, green: 0.08, blue: 0.48, alpha: 1.0), font: boldFont)
             applyRegex("\"[^\"\\n]*\"|'[^'\\n]*'", to: textStorage, in: syntaxRange, color: isDark ? NSColor(srgbRed: 0.62, green: 0.88, blue: 0.55, alpha: 1.0) : NSColor(srgbRed: 0.10, green: 0.50, blue: 0.18, alpha: 1.0), font: nil)
             applyRegex("//.*$|#.*$|--.*$", to: textStorage, in: syntaxRange, color: .systemGray, font: nil, anchorsMatchLines: true)
@@ -329,6 +362,16 @@ enum SyntaxHighlighter {
             }
         }
         textStorage.endEditing()
+        if isFreshText {
+            // v3.28.0: 比べる相手がないので、そのまま渡す。代替フォントへの補正は、画面側が必要になった部分だけ行う。
+            // 補正した後の属性を渡すと、日本語と英数字が細かく混ざる CSV では数万回の書き換えになっていた
+            liveStorage.beginEditing()
+            textStorage.enumerateAttributes(in: fullRange) { attrs, range, _ in
+                liveStorage.setAttributes(attrs, range: NSRange(location: lines.location + range.location, length: range.length))
+            }
+            liveStorage.endEditing()
+            return
+        }
         // 画面側は全角文字などのフォントを AppKit が代替フォントに補正しているので、同じ補正をかけてから比べる
         textStorage.fixAttributes(in: fullRange)
         applyChangedAttributes(from: textStorage, to: liveStorage, at: lines.location)
@@ -342,11 +385,15 @@ enum SyntaxHighlighter {
         while pos < length {
             var wantRange = NSRange()
             var haveRange = NSRange()
-            let want = desired.attributes(at: pos, effectiveRange: &wantRange)
-            let have = live.attributes(at: offset + pos, effectiveRange: &haveRange)
-            haveRange.location -= offset
+            // 辞書を Swift の型に変換すると時間がかかるので、違っていたときだけ取り出す
+            var wantCF = CFRange(), haveCF = CFRange()
+            let wantAttrs = CFAttributedStringGetAttributes(desired, pos, &wantCF)
+            let haveAttrs = CFAttributedStringGetAttributes(live, offset + pos, &haveCF)
+            wantRange = NSRange(location: wantCF.location, length: wantCF.length)
+            haveRange = NSRange(location: haveCF.location - offset, length: haveCF.length)
             let end = min(NSMaxRange(wantRange), NSMaxRange(haveRange), length)
-            if !(want as NSDictionary).isEqual(to: have) {
+            if wantAttrs !== haveAttrs && !CFEqual(wantAttrs, haveAttrs) {
+                let want = desired.attributes(at: pos, effectiveRange: nil)
                 if let last = changes.last, NSMaxRange(last.range) == pos, (last.attrs as NSDictionary).isEqual(to: want) {
                     changes[changes.count - 1].range.length += end - pos
                 } else {
