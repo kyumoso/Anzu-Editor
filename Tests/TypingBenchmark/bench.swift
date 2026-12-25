@@ -338,7 +338,8 @@ final class TypingBenchmark {
 
 final class BenchDelegateHook {
     static func start() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { TypingBenchmark().run() }
+        // DispatchQueue.main から始めると、待っている間 (settle) にアプリ側の DispatchQueue.main の処理が動かない
+        Timer.scheduledTimer(withTimeInterval: 1.0, repeats: false) { _ in TypingBenchmark().run() }
     }
 }
 BenchDelegateHook.start()
