@@ -39,6 +39,55 @@ final class TypingBenchmark {
     }
 
     #if CHECK
+    /// 自動字下げ、閉じ括弧、コメントの切替を、本物のエディタで確かめる
+    private func checkCodeEditing(_ wc: MainWindowController, _ expect: (Bool, String) -> Void) {
+        func open(_ ext: String, _ text: String) -> AnzuTextView {
+            let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("anzu_code_\(UUID().uuidString).\(ext)")
+            try! text.write(to: url, atomically: true, encoding: .utf8)
+            wc.openFile(url: url, jumpLine: nil)
+            return wc.currentEditor
+        }
+        func expectText(_ tv: AnzuTextView, _ want: String, _ what: String) {
+            expect(tv.string == want, "\(what): \(tv.string.debugDescription)")
+        }
+        let anywhere = NSRange(location: NSNotFound, length: 0)
+
+        let java = "class A {\r\n    void b() {\r\n    }\r\n}\r\n"
+        var tv = open("java", java)
+        tv.setSelectedRange(NSRange(location: (java as NSString).range(of: "b() {").location + 5, length: 0))
+        tv.insertNewline(nil)
+        tv.insertText("if (x) {", replacementRange: anywhere)
+        tv.insertNewline(nil)
+        tv.insertText("y();", replacementRange: anywhere)
+        tv.insertNewline(nil)
+        tv.insertText("}", replacementRange: anywhere)
+        expectText(tv, "class A {\r\n    void b() {\r\n        if (x) {\r\n            y();\r\n        }\r\n    }\r\n}\r\n", "自動字下げ")
+        while tv.undoManager?.canUndo == true { tv.undoManager?.undo() }
+        expectText(tv, java, "自動字下げの取り消し")
+
+        tv.setSelectedRange((java as NSString).range(of: "    void b() {\r\n    }\r\n"))
+        wc.toggleCommentAction()
+        expectText(tv, "class A {\r\n    // void b() {\r\n    // }\r\n}\r\n", "コメントの切替")
+        wc.toggleCommentAction()
+        expectText(tv, java, "コメントを外す")
+        tv.undoManager?.undo()
+        tv.undoManager?.undo()
+        expectText(tv, java, "コメントの切替の取り消し")
+
+        tv = open("txt", "  a {")
+        tv.setSelectedRange(NSRange(location: 5, length: 0))
+        tv.insertNewline(nil)
+        expectText(tv, "  a {\n", "テキストは字下げしない")
+        PreferencesManager.shared.autoIndentsNewline = false
+        tv = open("jsx", "  <p>")
+        tv.setSelectedRange(NSRange(location: 5, length: 0))
+        tv.insertNewline(nil)
+        expectText(tv, "  <p>\n", "自動字下げをオフにしたとき")
+        PreferencesManager.shared.autoIndentsNewline = true
+        for t in wc.tabs { t.markSaved() }
+        log("  自動字下げとコメント: 確認済み")
+    }
+
     /// 変わった行だけを更新した結果が、全体を作り直した結果と同じかを確かめる
     func check() {
         guard let wc = AppDelegate.shared?.windowControllers.first else { log("no window"); exit(1) }
@@ -51,8 +100,8 @@ final class TypingBenchmark {
             seed = seed &* 6364136223846793005 &+ 1442695040888963407
             return Int(seed >> 33)
         }
-        let pieces = ["a", "あ", "\n", "\r\n", "\r", "\"", "(", ")", "「」", "<b>", "-->", "<!--", "// x", "https://example.com/a", ",", "\t", "one\ntwo\r\nthree\n", "return", "😀", "[l](u)", "`c`"]
-        for ext in ["txt", "csv", "swift", "html", "md"] {
+        let pieces = ["a", "あ", "\n", "\r\n", "\r", "\"", "(", ")", "「」", "<b>", "-->", "<!--", "// x", "/*", "*/", "`", "\"\"\"", "https://example.com/a", ",", "\t", "one\ntwo\r\nthree\n", "return", "😀", "[l](u)", "`c`"]
+        for ext in ["txt", "csv", "swift", "java", "tsx", "html", "md"] {
             for size in [3_000, 70_000] {
                 for query in ["", "return", "a.?\\n"] {
                     SearchState.shared.config.query = query
@@ -117,6 +166,7 @@ final class TypingBenchmark {
             log("  \(ext): 確認済み")
         }
         SearchState.shared.config.query = ""
+        checkCodeEditing(wc, expect)
         log(failures == 0 ? "すべて一致" : "\(failures) 件の不一致")
         exit(failures == 0 ? 0 : 1)
     }

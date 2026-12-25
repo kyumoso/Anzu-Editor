@@ -411,6 +411,11 @@ final class PreferencesManager {
         }
     }
 
+    var autoIndentsNewline: Bool {
+        get { UserDefaults.standard.object(forKey: "AnzuAutoIndentsNewline_v328") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "AnzuAutoIndentsNewline_v328") }
+    }
+
     var autoLinkURLs: Bool {
         get {
             if UserDefaults.standard.object(forKey: "AnzuAutoLinkURLs_v319") == nil {

@@ -1043,14 +1043,9 @@ final class KeyMacroEngine {
     }
 }
 
-struct OutlineItem {
-    var lineNumber: Int
-    var level: Int
-    var title: String
-}
-
 enum OutlineAnalyzer {
     static func parse(text: String, fileExtension: String) -> [OutlineItem] {
+        if let items = CodeLanguage.forExtension(fileExtension)?.outline(of: text) { return items }
         let lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
         var items: [OutlineItem] = []
 
@@ -1079,7 +1074,7 @@ enum OutlineAnalyzer {
                 continue
             }
             // Code / HTML landmarks
-            if ["swift", "js", "ts", "py", "sql", "sh", "html", "htm"].contains(fileExtension.lowercased()) {
+            if ["swift", "py", "sql", "sh", "html", "htm"].contains(fileExtension.lowercased()) {
                 if trimmed.range(of: "^(func |class |struct |enum |def |SELECT |CREATE |<h[1-4])", options: [.regularExpression, .caseInsensitive]) != nil {
                     items.append(OutlineItem(lineNumber: i + 1, level: 1, title: String(trimmed.prefix(64))))
                 }

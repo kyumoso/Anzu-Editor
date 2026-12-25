@@ -1556,6 +1556,8 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
     @objc func deleteLineAction() { currentEditor.deleteSelectedLines() }
     @objc func indentLinesAction() { currentEditor.indentSelectedLines(outdent: false) }
     @objc func outdentLinesAction() { currentEditor.indentSelectedLines(outdent: true) }
+    @objc func toggleCommentAction() { currentEditor.toggleCommentOnSelectedLines() }
+    @objc func toggleAutoIndentAction() { PreferencesManager.shared.autoIndentsNewline.toggle() }
     @objc func insertTimestampAction() { currentEditor.insertCurrentTimestamp(isoFormat: false) }
     @objc func insertISOTimestampAction() { currentEditor.insertCurrentTimestamp(isoFormat: true) }
 
@@ -2512,6 +2514,9 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
         } else if menuItem.action == #selector(toggleSingleClickURLAction) {
             menuItem.state = PreferencesManager.shared.singleClickOpensURL ? .on : .off
             menuItem.isEnabled = PreferencesManager.shared.autoLinkURLs
+            return true
+        } else if menuItem.action == #selector(toggleAutoIndentAction) {
+            menuItem.state = PreferencesManager.shared.autoIndentsNewline ? .on : .off
             return true
         } else if menuItem.action == #selector(toggleWrapAction) {
             menuItem.state = (!tabs.isEmpty && activeTab.wrapLines) ? .on : .off

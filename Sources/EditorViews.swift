@@ -2385,7 +2385,28 @@ final class AnzuTextView: NSTextView {
             boxSelection = nil; boxAnchor = nil; boxCursor = nil
         }
         let nl = (activeTab?.lineEnding == .lf) ? "\n" : "\r\n"
-        super.insertText(nl, replacementRange: selectedRange())
+        let sel = selectedRange()
+        let ext = activeTab?.fileURL?.pathExtension.lowercased() ?? ""
+        guard PreferencesManager.shared.autoIndentsNewline, AutoIndent.isEnabled(forExtension: ext) else {
+            super.insertText(nl, replacementRange: sel)
+            return
+        }
+        // v3.28.0: 前の行の字下げを引き継ぎ、開き括弧の後ろでは 1 段深くする
+        let ns = string as NSString
+        let lineStart = ns.lineRange(for: NSRange(location: sel.location, length: 0)).location
+        var contentsEnd = 0
+        ns.getLineStart(nil, end: nil, contentsEnd: &contentsEnd, for: NSRange(location: NSMaxRange(sel), length: 0))
+        let inserted = AutoIndent.newline(
+            before: ns.substring(with: NSRange(location: lineStart, length: sel.location - lineStart)),
+            after: ns.substring(with: NSRange(location: NSMaxRange(sel), length: max(0, contentsEnd - NSMaxRange(sel)))),
+            newline: nl,
+            unit: AutoIndent.unit(in: ns),
+            ext: ext
+        )
+        super.insertText(inserted.text, replacementRange: sel)
+        if inserted.caretOffset < (inserted.text as NSString).length {
+            setSelectedRange(NSRange(location: sel.location + inserted.caretOffset, length: 0))
+        }
     }
 
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
@@ -2420,7 +2441,25 @@ final class AnzuTextView: NSTextView {
             insertIntoBoxSelection(box, text: str)
             return
         }
+        if ["}", ")", "]"].contains(str), !hasMarkedText(), let range = rangeForDedent(closing: str) {
+            super.insertText(range.indent + str, replacementRange: range.whitespace)
+            return
+        }
         super.insertText(insertString, replacementRange: replacementRange)
+    }
+
+    /// 空白だけの行で閉じ括弧を打ったとき、開き括弧の行に字下げをそろえる
+    private func rangeForDedent(closing: String) -> (whitespace: NSRange, indent: String)? {
+        let ext = activeTab?.fileURL?.pathExtension ?? ""
+        let sel = selectedRange()
+        guard PreferencesManager.shared.autoIndentsNewline, CodeLanguage.forExtension(ext) != nil, sel.length == 0 else { return nil }
+        let ns = string as NSString
+        let lineStart = ns.lineRange(for: NSRange(location: sel.location, length: 0)).location
+        let whitespace = NSRange(location: lineStart, length: sel.location - lineStart)
+        let current = ns.substring(with: whitespace)
+        guard !current.isEmpty, current.allSatisfy({ $0 == " " || $0 == "\t" }),
+              let indent = AutoIndent.closingIndent(for: closing, in: ns, at: lineStart), indent != current else { return nil }
+        return (whitespace, indent)
     }
 
     private func stepColumnByCharacter(in lineStr: String, fromCol: Int, delta: Int) -> Int {
@@ -2907,6 +2946,39 @@ final class AnzuTextView: NSTextView {
             setSelectedRange(caret)
             scrollRangeToVisible(caret)
         }
+    }
+
+    /// v3.28.0: 選択した行 (選択がなければ現在行) のコメントを付け外しする
+    func toggleCommentOnSelectedLines() {
+        boxSelection = nil; boxAnchor = nil; boxCursor = nil
+        let ns = string as NSString
+        let sel = selectedRange()
+        // 次の行の先頭で終わる選択では、その行を含めない
+        let target = NSRange(location: sel.location, length: sel.length > 0 ? sel.length - 1 : 0)
+        var start = 0
+        var contentsEnd = 0
+        ns.getLineStart(&start, end: nil, contentsEnd: &contentsEnd, for: target)
+        let block = NSRange(location: start, length: contentsEnd - start)
+        let old = ns.substring(with: block)
+        let sep = old.contains("\r\n") ? "\r\n" : "\n"
+        let oldLines = old.components(separatedBy: sep)
+        let firstLine = oldLines.first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) ?? ""
+        guard let style = CommentToggle.style(forExtension: activeTab?.fileURL?.pathExtension ?? "", firstLine: firstLine) else {
+            NSSound.beep()
+            return
+        }
+        let new = CommentToggle.toggle(oldLines, style: style).joined(separator: sep)
+        guard new != old, shouldChangeText(in: block, replacementString: new) else { return }
+        replaceCharacters(in: block, with: new)
+        didChangeText()
+        let newLength = (new as NSString).length
+        if sel.length > 0 {
+            setSelectedRange(NSRange(location: start, length: newLength))
+        } else {
+            // カーソルは、行末からの距離を保つ
+            setSelectedRange(NSRange(location: max(start, start + newLength - (contentsEnd - min(sel.location, contentsEnd))), length: 0))
+        }
+        onTextModified?()
     }
 
     func insertCurrentTimestamp(isoFormat: Bool = false) {

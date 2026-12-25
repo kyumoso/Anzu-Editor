@@ -150,7 +150,7 @@ enum SyntaxHighlighter {
     private static let smallDocumentUTF16Length = 50_000
 
     /// 色付けの結果がその行だけで決まるなら true。
-    /// HTML のタグや Markdown のリンク、正規表現での検索は行をまたぐことがあるため、全体を見る必要がある
+    /// HTML のタグや Markdown のリンク、ソースの範囲コメント、正規表現での検索は行をまたぐことがあるため、全体を見る必要がある
     private static func isLineLocal(fileURL: URL?, rainbowCSV: Bool) -> Bool {
         let cfg = SearchState.shared.config
         if PreferencesManager.shared.prefs.spec(for: .searchHit).visible && cfg.highlightAll && !cfg.query.isEmpty {
@@ -158,7 +158,9 @@ enum SyntaxHighlighter {
             if cfg.matchMode == .regex || query.contains(where: { $0.isNewline }) { return false }
         }
         if rainbowCSV { return true }
-        return !["md", "markdown", "html", "htm", "xml"].contains(fileURL?.pathExtension.lowercased() ?? "")
+        let ext = fileURL?.pathExtension.lowercased() ?? ""
+        if let language = CodeLanguage.forExtension(ext) { return !language.hasMultilineTokens }
+        return !["md", "markdown", "html", "htm", "xml"].contains(ext)
     }
 
     /// 編集された行だけを色付けする。行をまたぐ色付けが古いまま残る可能性があるときは false を返すので、
@@ -288,7 +290,26 @@ enum SyntaxHighlighter {
             applyRegex("</?[a-zA-Z0-9:-]+[^>]*>", to: textStorage, in: syntaxRange, color: isDark ? NSColor(srgbRed: 0.45, green: 0.75, blue: 1.0, alpha: 1.0) : NSColor(srgbRed: 0.05, green: 0.35, blue: 0.75, alpha: 1.0), font: nil)
             applyRegex("\"[^\"]*\"", to: textStorage, in: syntaxRange, color: isDark ? NSColor(srgbRed: 0.62, green: 0.88, blue: 0.55, alpha: 1.0) : NSColor(srgbRed: 0.10, green: 0.50, blue: 0.18, alpha: 1.0), font: nil)
             applyRegex("<!--[\\s\\S]*?-->", to: textStorage, in: syntaxRange, color: .systemGray, font: nil)
-        } else if ["json", "js", "ts", "py", "sql", "sh", "swift", "log"].contains(ext) {
+        } else if let language = CodeLanguage.forExtension(ext) {
+            // v3.28.0: 文字列とコメントを順に読み分ける (以前は「i--」の後ろもコメントの色になっていた)
+            let target = NSRange(location: lines.location, length: syntaxRange.length)
+            let keywordColor = isDark ? NSColor(srgbRed: 0.95, green: 0.55, blue: 0.78, alpha: 1.0) : NSColor(srgbRed: 0.60, green: 0.08, blue: 0.48, alpha: 1.0)
+            for token in language.tokens(in: liveStorage.mutableString, range: target) {
+                let r = NSIntersectionRange(token.range, target)
+                guard r.length > 0 else { continue }
+                let color: NSColor
+                switch token.kind {
+                case .keyword: color = keywordColor
+                case .string: color = isDark ? NSColor(srgbRed: 0.62, green: 0.88, blue: 0.55, alpha: 1.0) : NSColor(srgbRed: 0.10, green: 0.50, blue: 0.18, alpha: 1.0)
+                case .comment: color = .systemGray
+                case .annotation: color = isDark ? NSColor(srgbRed: 0.90, green: 0.80, blue: 0.45, alpha: 1.0) : NSColor(srgbRed: 0.52, green: 0.40, blue: 0.02, alpha: 1.0)
+                case .tag: color = isDark ? NSColor(srgbRed: 0.45, green: 0.75, blue: 1.0, alpha: 1.0) : NSColor(srgbRed: 0.05, green: 0.35, blue: 0.75, alpha: 1.0)
+                }
+                let local = NSRange(location: r.location - lines.location, length: r.length)
+                textStorage.addAttribute(.foregroundColor, value: color, range: local)
+                if token.kind == .keyword { textStorage.addAttribute(.font, value: boldFont, range: local) }
+            }
+        } else if ext == "log" {
             applyRegex("\\b(func|let|var|if|else|for|while|return|import|class|struct|SELECT|FROM|WHERE|INSERT|UPDATE|DELETE|JOIN|AND|OR|true|false|null|None|def)\\b", to: textStorage, in: syntaxRange, color: isDark ? NSColor(srgbRed: 0.95, green: 0.55, blue: 0.78, alpha: 1.0) : NSColor(srgbRed: 0.60, green: 0.08, blue: 0.48, alpha: 1.0), font: boldFont)
             applyRegex("\"[^\"\\n]*\"|'[^'\\n]*'", to: textStorage, in: syntaxRange, color: isDark ? NSColor(srgbRed: 0.62, green: 0.88, blue: 0.55, alpha: 1.0) : NSColor(srgbRed: 0.10, green: 0.50, blue: 0.18, alpha: 1.0), font: nil)
             applyRegex("//.*$|#.*$|--.*$", to: textStorage, in: syntaxRange, color: .systemGray, font: nil, anchorsMatchLines: true)

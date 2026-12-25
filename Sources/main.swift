@@ -419,6 +419,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         editMenu.addItem(.separator())
         editMenu.addItem(withTitle: "行インデント増 (複数行Tab対応)", action: #selector(MainWindowController.indentLinesAction), keyEquivalent: "]")
         editMenu.addItem(withTitle: "行逆インデント (Shift+Tab対応)", action: #selector(MainWindowController.outdentLinesAction), keyEquivalent: "[")
+        editMenu.addItem(withTitle: "コメントの切替 (ソースコード)", action: #selector(MainWindowController.toggleCommentAction), keyEquivalent: "/")
+        editMenu.addItem(withTitle: "改行時に自動で字下げ (ソースコード)", action: #selector(MainWindowController.toggleAutoIndentAction), keyEquivalent: "")
         editMenu.addItem(withTitle: "現在日時を挿入 (yyyy/MM/dd HH:mm:ss)", action: #selector(MainWindowController.insertTimestampAction), keyEquivalent: ";")
         editMenu.addItem(withTitle: "現在日時を挿入 (ISO: yyyy-MM-dd HH:mm:ss)", action: #selector(MainWindowController.insertISOTimestampAction), keyEquivalent: "")
         editMenu.addItem(.separator())
