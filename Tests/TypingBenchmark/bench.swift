@@ -88,6 +88,15 @@ final class TypingBenchmark {
         log("  自動字下げとコメント: 確認済み")
     }
 
+    /// 画面の見た目を後から目で確かめられるよう、小さな画像をログに残す (「SNAPSHOT 名前 base64」の 1 行)
+    private func snapshot(_ window: NSWindow?, _ name: String) {
+        settle(0.3)
+        guard let view = window?.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        guard let data = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.6]) else { return }
+        log("SNAPSHOT \(name) \(data.base64EncodedString())")
+    }
+
     private func table(in view: NSView?) -> NSTableView? {
         guard let view = view else { return nil }
         if let t = view as? NSTableView { return t }
@@ -111,6 +120,7 @@ final class TypingBenchmark {
         tv.setSelectedRange(NSRange(location: 0, length: 0))
         expect(columns("a,\"b,c\",d") == [0, 0, 1, 1, 1, 1, 1, 1, 2], "列の色: \(columns("a,\"b,c\",d"))")
         expect(column(at: 13) == 1, "2 行目の列の色")
+        snapshot(wc.window, "csv")
         // 引用符を消すと、同じ行の後ろの列も変わる
         tv.insertText("", replacementRange: NSRange(location: 2, length: 1))
         expect(columns("a,b,") == [0, 0, 1, 1] && column(at: 4) == 2, "編集後の列の色")
@@ -146,11 +156,31 @@ final class TypingBenchmark {
         }
     }
 
+    private let sampleJava = """
+    package sample;
+
+    /** 注文を扱うサービス。
+     *  複数行のコメント */
+    @Service
+    public class OrderService {
+        private final String url = "https://example.com"; // 接続先
+
+        @Override
+        public List<Order> find(String id, int limit) {
+            for (int i = 0; i < limit; i++) {
+                if (id == null) { return null; }
+            }
+            return repository.find('a', id);
+        }
+    }
+
+    """
+
     /// フォルダのファイル一覧
     private func checkSidebar(_ wc: MainWindowController, _ expect: (Bool, String) -> Void) {
         let folder = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("anzu_folder_\(UUID().uuidString)")
         try! FileManager.default.createDirectory(at: folder.appendingPathComponent("src"), withIntermediateDirectories: true)
-        for name in ["README.md", "src/A.java"] { try! "x".write(to: folder.appendingPathComponent(name), atomically: true, encoding: .utf8) }
+        for name in ["README.md", "src/A.java"] { try! sampleJava.write(to: folder.appendingPathComponent(name), atomically: true, encoding: .utf8) }
         wc.openDroppedFileURLs([folder])
         settle(0.2)
         func sidebar(in view: NSView?) -> FolderSidebarView? {
@@ -166,6 +196,7 @@ final class TypingBenchmark {
         // 開いたファイルの場所まで一覧が開き、選ばれる
         wc.openFile(url: folder.appendingPathComponent("src/A.java"), jumpLine: nil)
         expect(list?.numberOfRows == 3 && list?.selectedRow == 1, "開いたファイルの選択: \(list?.numberOfRows ?? -1) \(list?.selectedRow ?? -1)")
+        snapshot(wc.window, "sidebar")
         try! "y".write(to: folder.appendingPathComponent("src/B.java"), atomically: true, encoding: .utf8)
         bar?.refresh()
         expect(list?.numberOfRows == 4 && list?.selectedRow == 1, "増えたファイル: \(list?.numberOfRows ?? -1) \(list?.selectedRow ?? -1)")
@@ -188,6 +219,7 @@ final class TypingBenchmark {
         expect(win?.title == "比較 — anzu_left.txt と anzu_right.txt", "比較の題名: \(win?.title ?? "")")
         // a / b→B / c / +d / 末尾の空行
         expect(rows?.numberOfRows == 5, "比較の行数: \(rows?.numberOfRows ?? -1)")
+        snapshot(win, "compare")
         // 右のタブを直すと、自動で同じになる
         wc.currentEditor.replaceAllPreservingUndo("a\nb\nc\n")
         settle(1.0)
