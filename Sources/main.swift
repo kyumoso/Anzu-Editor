@@ -71,7 +71,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         if activeMainWindowController === wc {
             activeMainWindowController = windowControllers.last
         }
-        if windowControllers.isEmpty { DiffWindowController.shared.closeWindow() }
+        if windowControllers.isEmpty {
+            DiffWindowController.shared.closeWindow()
+            DiffWindowController.comparison.closeWindow()
+        }
     }
 
     func showPreferences() {
@@ -440,6 +443,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         let diffItem = NSMenuItem(title: "保存前との差分を表示", action: #selector(MainWindowController.showUnsavedChangesAction), keyEquivalent: "s")
         diffItem.keyEquivalentModifierMask = [.command, .control]
         viewMenu.addItem(diffItem)
+        viewMenu.addItem(withTitle: "2つのファイルを比較...", action: #selector(MainWindowController.compareFilesAction), keyEquivalent: "")
         viewMenu.addItem(.separator())
         viewMenu.addItem(withTitle: "ダークモード / ライトモード切替", action: #selector(MainWindowController.toggleDarkModeAction), keyEquivalent: "D")
         viewMenu.addItem(.separator())

@@ -1,14 +1,50 @@
 import Cocoa
 
-// MARK: - 保存前との差分ウィンドウ (⌃⌘S)
-/// 最後に保存した内容と、編集中の内容を左右に並べて表示する。
+// MARK: - 差分ウィンドウ
+/// shared (⌃⌘S): 最後に保存した内容と、編集中の内容を左右に並べて表示する。
 /// 開いている間は、手前のエディタウィンドウで選んでいるタブに合わせて自動で更新する。
-final class DiffWindowController: NSWindowController, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate {
-    static let shared = DiffWindowController()
+/// comparison: 選んだ 2 つのタブやファイルを左右に並べて表示する (v3.28.0)。
+final class DiffWindowController: NSWindowController, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
+    static let shared = DiffWindowController(comparesTwoFiles: false)
+    static let comparison = DiffWindowController(comparesTwoFiles: true)
+
+    /// 比べる相手。タブなら編集中の内容、ファイルならディスク上の内容を使う
+    private enum Source {
+        case tab(WeakTab)
+        case file(URL)
+
+        var tab: DocumentTab? {
+            if case .tab(let box) = self { return box.tab }
+            return nil
+        }
+        var title: String? {
+            switch self {
+            case .tab(let box): return box.tab?.title
+            case .file(let url): return url.lastPathComponent
+            }
+        }
+    }
+
+    private final class WeakTab {
+        weak var tab: DocumentTab?
+        init(_ tab: DocumentTab) { self.tab = tab }
+    }
+
+    private enum Text {
+        case text(String)
+        case file(URL)
+
+        func load() -> String? {
+            switch self {
+            case .text(let s): return s
+            case .file(let url): return (try? Data(contentsOf: url)).map { TextEncodingOption.decode(data: $0).0 }
+            }
+        }
+    }
 
     private struct Input {
-        var savedText: String
-        var currentText: String
+        var old: Text
+        var new: Text
         var showAllLines: Bool
     }
 
@@ -20,6 +56,9 @@ final class DiffWindowController: NSWindowController, NSWindowDelegate, NSTableV
         var changeStarts: [Int] = []
         var oldEnding: LineEndingOption?
         var newEnding: LineEndingOption?
+        /// 改行コードも含めて同じか
+        var isIdentical = false
+        var unreadable: String?
     }
 
     private enum Column: String, CaseIterable {
@@ -40,6 +79,13 @@ final class DiffWindowController: NSWindowController, NSWindowDelegate, NSTableV
     private let scrollView = NSScrollView()
     private let tableView = NSTableView()
 
+    private let comparesTwoFiles: Bool
+    private var leftSource: Source?
+    private var rightSource: Source?
+    private let leftPopup = NSPopUpButton()
+    private let rightPopup = NSPopUpButton()
+    private let swapButton = NSButton(title: "⇄", target: nil, action: nil)
+
     private weak var shownTab: DocumentTab?
     private var result = Result()
     private var font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
@@ -49,14 +95,15 @@ final class DiffWindowController: NSWindowController, NSWindowDelegate, NSTableV
     /// 計算中に内容が変わったとき、古い結果を捨てるための番号
     private var generation = 0
 
-    private init() {
+    private init(comparesTwoFiles: Bool) {
+        self.comparesTwoFiles = comparesTwoFiles
         let win = AnzuAuxiliaryWindow(
             contentRect: NSRect(x: 0, y: 0, width: 960, height: 560),
             styleMask: [.titled, .closable, .resizable, .miniaturizable],
             backing: .buffered,
             defer: false
         )
-        win.title = "保存前との差分"
+        win.title = comparesTwoFiles ? "2つのファイルを比較" : "保存前との差分"
         win.minSize = NSSize(width: 640, height: 260)
         win.hidesOnDeactivate = false
         win.isReleasedWhenClosed = false
@@ -107,9 +154,35 @@ final class DiffWindowController: NSWindowController, NSWindowDelegate, NSTableV
         bar.autoresizingMask = [.width]
         root.addSubview(bar)
 
+        let sourceBarHeight: CGFloat = comparesTwoFiles ? 34 : 0
+        if comparesTwoFiles {
+            for (popup, label) in [(leftPopup, "左側で比べるファイル"), (rightPopup, "右側で比べるファイル")] {
+                popup.menu?.autoenablesItems = false
+                popup.menu?.delegate = self
+                popup.setAccessibilityLabel(label)
+                popup.setContentHuggingPriority(.defaultLow, for: .horizontal)
+                popup.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            }
+            swapButton.bezelStyle = .rounded
+            swapButton.toolTip = "左右を入れ替える"
+            swapButton.setAccessibilityLabel("左右を入れ替える")
+            swapButton.target = self
+            swapButton.action = #selector(swapSources)
+            let sources = NSStackView(views: [leftPopup, swapButton, rightPopup])
+            sources.orientation = .horizontal
+            sources.distribution = .fill
+            sources.translatesAutoresizingMaskIntoConstraints = true
+            sources.spacing = 10
+            sources.edgeInsets = NSEdgeInsets(top: 0, left: 14, bottom: 0, right: 14)
+            sources.frame = NSRect(x: 0, y: Self.barHeight, width: root.bounds.width, height: sourceBarHeight)
+            sources.autoresizingMask = [.width]
+            root.addSubview(sources)
+            leftPopup.widthAnchor.constraint(equalTo: rightPopup.widthAnchor).isActive = true
+        }
+
         for column in Column.allCases {
             let tc = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(column.rawValue))
-            tc.title = column.isNumber ? "行" : (column.isOld ? "最後に保存した内容" : "編集中の内容")
+            tc.title = column.isNumber ? "行" : (column.isOld ? (comparesTwoFiles ? "左" : "最後に保存した内容") : (comparesTwoFiles ? "右" : "編集中の内容"))
             tc.isEditable = false
             tc.resizingMask = column.isNumber ? [] : .autoresizingMask
             tc.minWidth = column.isNumber ? 40 : 120
@@ -129,7 +202,7 @@ final class DiffWindowController: NSWindowController, NSWindowDelegate, NSTableV
 
         scrollView.documentView = tableView
         scrollView.hasVerticalScroller = true
-        scrollView.frame = NSRect(x: 0, y: Self.barHeight, width: root.bounds.width, height: root.bounds.height - Self.barHeight)
+        scrollView.frame = NSRect(x: 0, y: Self.barHeight + sourceBarHeight, width: root.bounds.width, height: root.bounds.height - Self.barHeight - sourceBarHeight)
         scrollView.autoresizingMask = [.width, .height]
         root.addSubview(scrollView)
 
@@ -166,6 +239,93 @@ final class DiffWindowController: NSWindowController, NSWindowDelegate, NSTableV
         refreshNow()
     }
 
+    /// 2 つのタブを比べる。left を省くと、手前のウィンドウにある別のタブを選んでおく
+    func present(comparing left: DocumentTab?, with right: DocumentTab) {
+        let other = left ?? AppDelegate.shared?.activeMainWindowController?.tabs.last { $0 !== right && !$0.isGrepResult }
+        leftSource = other.map { .tab(WeakTab($0)) }
+        rightSource = .tab(WeakTab(right))
+        tableView.scroll(.zero)
+        present()
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        // ディスク上のファイルは、ほかのアプリで変わっているかもしれない
+        guard comparesTwoFiles, isShowing else { return }
+        for case .file? in [leftSource, rightSource] { refreshNow(); return }
+    }
+
+    // MARK: - 比べる相手の選択
+
+    private func updatePopups() {
+        for (popup, source) in [(leftPopup, leftSource), (rightPopup, rightSource)] {
+            fill(popup.menu!, selected: source)
+            popup.select(popup.itemArray.first { $0.state == .on })
+        }
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        fill(menu, selected: menu === leftPopup.menu ? leftSource : rightSource)
+        let popup = menu === leftPopup.menu ? leftPopup : rightPopup
+        popup.select(popup.itemArray.first { $0.state == .on })
+    }
+
+    private func fill(_ menu: NSMenu, selected: Source?) {
+        menu.removeAllItems()
+        func add(_ title: String, _ source: Source?, tip: String?) {
+            let item = NSMenuItem(title: title, action: #selector(sourceChosen(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = source
+            item.toolTip = tip
+            menu.addItem(item)
+        }
+        if selected?.title == nil {
+            add("(ファイルを選んでください)", nil, tip: nil)
+            menu.items[0].state = .on
+            menu.items[0].isEnabled = false
+        }
+        if case .file(let url)? = selected {
+            add(url.lastPathComponent, selected, tip: url.path)
+            menu.items[0].state = .on
+            menu.addItem(.separator())
+        }
+        for controller in AppDelegate.shared?.windowControllers ?? [] {
+            for tab in controller.tabs {
+                add(tab.title, .tab(WeakTab(tab)), tip: tab.fileURL?.path)
+                if tab === selected?.tab { menu.items.last?.state = .on }
+            }
+        }
+        menu.addItem(.separator())
+        let choose = NSMenuItem(title: "ファイルを選ぶ...", action: #selector(chooseFile(_:)), keyEquivalent: "")
+        choose.target = self
+        menu.addItem(choose)
+    }
+
+    private func set(_ source: Source, forMenu menu: NSMenu?) {
+        if menu === leftPopup.menu { leftSource = source } else { rightSource = source }
+        refreshNow()
+    }
+
+    @objc private func sourceChosen(_ sender: NSMenuItem) {
+        guard let source = sender.representedObject as? Source else { return }
+        set(source, forMenu: sender.menu)
+    }
+
+    @objc private func chooseFile(_ sender: NSMenuItem) {
+        let menu = sender.menu
+        let panel = NSOpenPanel()
+        panel.message = "比べるファイルを選んでください"
+        if panel.runModal() == .OK, let url = panel.url {
+            set(.file(url), forMenu: menu)
+        } else {
+            updatePopups()
+        }
+    }
+
+    @objc private func swapSources() {
+        swap(&leftSource, &rightSource)
+        refreshNow()
+    }
+
     /// エディタのウィンドウがなくなったときに呼ぶ (差分だけが残ってアプリが終了しなくなるのを防ぐ)
     func closeWindow() {
         window?.close()
@@ -179,6 +339,8 @@ final class DiffWindowController: NSWindowController, NSWindowDelegate, NSTableV
         pendingRefresh?.cancel()
         generation += 1
         shownTab = nil
+        leftSource = nil
+        rightSource = nil
         show(Result())
     }
 
@@ -188,11 +350,18 @@ final class DiffWindowController: NSWindowController, NSWindowDelegate, NSTableV
 
     @objc private func activeTabChanged() {
         guard isShowing else { return }
+        if comparesTwoFiles {
+            // 行をクリックしてタブを切り替えただけなら、計算し直さない
+            updatePopups()
+            if leftSource != nil && leftSource?.title == nil || rightSource != nil && rightSource?.title == nil { refreshNow() }
+            return
+        }
         refreshNow()
     }
 
     @objc private func tabContentChanged(_ notification: Notification) {
-        guard isShowing, let tab = shownTab, notification.object as? DocumentTab === tab else { return }
+        guard isShowing, let changed = notification.object as? DocumentTab,
+              [shownTab, leftSource?.tab, rightSource?.tab].contains(where: { $0 === changed }) else { return }
         // 入力のたびに計算しないよう、手が止まるのを少し待つ
         pendingRefresh?.cancel()
         let item = DispatchWorkItem { [weak self] in self?.refreshNow() }
@@ -203,6 +372,10 @@ final class DiffWindowController: NSWindowController, NSWindowDelegate, NSTableV
     @objc private func refreshNow() {
         pendingRefresh?.cancel()
         generation += 1
+        if comparesTwoFiles {
+            refreshComparison()
+            return
+        }
         guard let controller = AppDelegate.shared?.activeMainWindowController, !controller.tabs.isEmpty else { return }
         let tab = controller.activeTab
         if shownTab !== tab {
@@ -212,7 +385,31 @@ final class DiffWindowController: NSWindowController, NSWindowDelegate, NSTableV
         }
         window?.title = "保存前との差分 — \(tab.title)"
 
-        let input = Input(savedText: tab.savedText, currentText: tab.text, showAllLines: showAllCheckbox.state == .on)
+        start(Input(old: .text(tab.savedText), new: .text(tab.text), showAllLines: showAllCheckbox.state == .on))
+    }
+
+    private func refreshComparison() {
+        // 閉じたタブは比べる相手から外す
+        if leftSource?.title == nil { leftSource = nil }
+        if rightSource?.title == nil { rightSource = nil }
+        updatePopups()
+        guard let left = leftSource, let right = rightSource else {
+            window?.title = "2つのファイルを比較"
+            show(Result())
+            messageLabel.stringValue = "左右で比べるファイルを、上のメニューから選んでください。"
+            return
+        }
+        window?.title = "比較 — \(left.title ?? "") と \(right.title ?? "")"
+        func text(_ source: Source) -> Text {
+            switch source {
+            case .tab(let box): return .text(box.tab?.text ?? "")
+            case .file(let url): return .file(url)
+            }
+        }
+        start(Input(old: text(left), new: text(right), showAllLines: showAllCheckbox.state == .on))
+    }
+
+    private func start(_ input: Input) {
         let requested = generation
         queue.async { [weak self] in
             let computed = Self.compute(input)
@@ -225,12 +422,21 @@ final class DiffWindowController: NSWindowController, NSWindowDelegate, NSTableV
     }
 
     private static func compute(_ input: Input) -> Result {
-        let old = LineDiff.splitLines(input.savedText)
-        let new = LineDiff.splitLines(input.currentText)
+        var result = Result()
+        guard let oldText = input.old.load(), let newText = input.new.load() else {
+            for case .file(let url) in [input.old, input.new] where Text.file(url).load() == nil {
+                result.unreadable = url.lastPathComponent
+            }
+            return result
+        }
+        let old = LineDiff.splitLines(oldText)
+        let new = LineDiff.splitLines(newText)
         let changes = LineDiff.changes(old: old, new: new)
-        var result = Result(old: old, new: new)
-        result.oldEnding = LineEndingOption.detectIfAny(in: input.savedText)
-        result.newEnding = LineEndingOption.detectIfAny(in: input.currentText)
+        result.old = old
+        result.new = new
+        result.isIdentical = oldText == newText
+        result.oldEnding = LineEndingOption.detectIfAny(in: oldText)
+        result.newEnding = LineEndingOption.detectIfAny(in: newText)
         guard !changes.isEmpty else { return result }
         result.rows = LineDiff.rows(changes: changes, old: old, new: new, context: input.showAllLines ? nil : contextLines)
         for (row, item) in result.rows.enumerated() where item.changeIndex == result.changeStarts.count {
@@ -258,7 +464,12 @@ final class DiffWindowController: NSWindowController, NSWindowDelegate, NSTableV
     }
 
     private func updateLabels() {
-        guard let tab = shownTab else { return }
+        if let name = result.unreadable {
+            messageLabel.stringValue = "「\(name)」を読み込めませんでした。ファイルが移動されたか、読み取り権限がありません。"
+            return
+        }
+        let tab = shownTab
+        guard comparesTwoFiles || tab != nil else { return }
         // 片方に改行がないとき (新しい文書など) は、改行コードが変わったとは言わない
         var endingNote: String?
         if let before = result.oldEnding, let after = result.newEnding, before != after {
@@ -268,13 +479,16 @@ final class DiffWindowController: NSWindowController, NSWindowDelegate, NSTableV
         if result.rows.isEmpty {
             if let note = endingNote {
                 summaryLabel.stringValue = note
-                messageLabel.stringValue = "文字の違いはありません。改行コードだけが変わっています。"
-            } else if tab.isDirty {
+                messageLabel.stringValue = "文字の違いはありません。改行コードだけが\(comparesTwoFiles ? "違います" : "変わっています")。"
+            } else if comparesTwoFiles {
+                summaryLabel.stringValue = result.isIdentical ? "同じ内容" : "改行コードの違いあり"
+                messageLabel.stringValue = result.isIdentical ? "2つの内容は同じです。" : "文字の違いはありません。一部の行の改行コードだけが違います。"
+            } else if tab?.isDirty == true {
                 summaryLabel.stringValue = "改行コードの変更あり"
                 messageLabel.stringValue = "文字の違いはありません。一部の行の改行コードだけが変わっています。"
             } else {
                 summaryLabel.stringValue = "変更なし"
-                messageLabel.stringValue = tab.fileURL == nil ? "まだ編集していません。" : "最後に保存した内容との違いはありません。"
+                messageLabel.stringValue = tab?.fileURL == nil ? "まだ編集していません。" : "最後に保存した内容との違いはありません。"
             }
             return
         }
@@ -283,7 +497,7 @@ final class DiffWindowController: NSWindowController, NSWindowDelegate, NSTableV
             "\(result.changeStarts.count) か所の違い",
             "変更 \(count(.modified)) 行・追加 \(count(.added)) 行・削除 \(count(.removed)) 行",
             endingNote,
-            tab.fileURL == nil ? "まだファイルに保存していません" : nil
+            !comparesTwoFiles && tab?.fileURL == nil ? "まだファイルに保存していません" : nil
         ]
         summaryLabel.stringValue = parts.compactMap { $0 }.joined(separator: "   ")
         messageLabel.stringValue = ""
@@ -313,10 +527,31 @@ final class DiffWindowController: NSWindowController, NSWindowDelegate, NSTableV
     }
 
     @objc private func rowClicked() {
+        if comparesTwoFiles {
+            // クリックした側のタブへ移動する
+            let column = tableView.tableColumns.indices.contains(tableView.clickedColumn) ? Column(rawValue: tableView.tableColumns[tableView.clickedColumn].identifier.rawValue) : nil
+            jumpInComparedTab(toRow: tableView.clickedRow, prefersLeft: column?.isOld == true)
+            return
+        }
         jumpInEditor(toRow: tableView.clickedRow)
     }
 
+    private func jumpInComparedTab(toRow row: Int, prefersLeft: Bool) {
+        guard result.rows.indices.contains(row) else { return }
+        let item = result.rows[row]
+        let side = prefersLeft ? leftSource : rightSource
+        guard let tab = side?.tab, let line = prefersLeft ? item.old : item.new ?? item.jumpLine,
+              let controller = AppDelegate.shared?.windowControllers.first(where: { $0.tabs.contains { $0 === tab } }),
+              let index = controller.tabs.firstIndex(where: { $0 === tab }) else { return }
+        if controller.activeTabIndex != index { controller.selectTab(at: index) }
+        controller.jumpToLineNumber(line + 1)
+    }
+
     private func jumpInEditor(toRow row: Int) {
+        if comparesTwoFiles {
+            jumpInComparedTab(toRow: row, prefersLeft: false)
+            return
+        }
         guard result.rows.indices.contains(row),
               let controller = AppDelegate.shared?.activeMainWindowController,
               !controller.tabs.isEmpty, controller.activeTab === shownTab else { return }

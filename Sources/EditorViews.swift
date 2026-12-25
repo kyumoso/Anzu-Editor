@@ -696,6 +696,7 @@ final class SakuraTabItemView: NSView {
     var onDragHorizontal: ((Int, CGFloat) -> Void)?
     var onDragFinished: (() -> Void)?
     var onCloseOthers: ((Int) -> Void)?
+    var onCompare: ((Int) -> Void)?
     var onCopyFullPath: ((Int) -> Void)?
     var onRevealInFinder: ((Int) -> Void)?
     var onOpenInTerminal: ((Int) -> Void)?
@@ -902,6 +903,7 @@ final class SakuraTabItemView: NSView {
 
     @objc private func closeTapped() { onClose?(index) }
     @objc private func detachTapped() { onDetach?(index) }
+    @objc private func compareTapped() { onCompare?(index) }
     @objc private func closeOthersTapped() { onCloseOthers?(index) }
     @objc private func copyFullPathTapped() { onCopyFullPath?(index) }
     @objc private func revealInFinderTapped() { onRevealInFinder?(index) }
@@ -923,6 +925,10 @@ final class SakuraTabItemView: NSView {
         pTerm.target = self; pTerm.isEnabled = hasFileURL
         m.addItem(pTerm)
 
+        m.addItem(.separator())
+        let c = NSMenuItem(title: "表示中のタブと比較", action: #selector(compareTapped), keyEquivalent: "")
+        c.target = self; c.isEnabled = !isSelected
+        m.addItem(c)
         m.addItem(.separator())
         let d = NSMenuItem(title: "このタブを別ウィンドウへ切り出す", action: #selector(detachTapped), keyEquivalent: "")
         d.target = self
@@ -1030,6 +1036,7 @@ final class ModernTabBarView: NSView {
     var onMoveTab: ((Int, Int) -> Void)?
     var onDropFileURLs: (([URL]) -> Void)?
     var onCloseOtherTabs: ((Int) -> Void)?
+    var onCompareTab: ((Int) -> Void)?
     var onCopyFullPathTab: ((Int) -> Void)?
     var onRevealInFinderTab: ((Int) -> Void)?
     var onOpenInTerminalTab: ((Int) -> Void)?
@@ -1141,6 +1148,7 @@ final class ModernTabBarView: NSView {
                 v.onTryDockToOtherWindow = { [weak self] idx, pt in self?.onTryDockTabToOtherWindow?(idx, pt) ?? false }
                 v.onDragHorizontal = { [weak self] idx, screenX in self?.handleTabHorizontalDrag(fromIndex: idx, screenX: screenX) }
                 v.onDragFinished = { [weak self] in self?.needsLayout = true }
+                v.onCompare = { [weak self] idx in self?.onCompareTab?(idx) }
                 v.onCloseOthers = { [weak self] idx in self?.onCloseOtherTabs?(idx) }
                 v.onCopyFullPath = { [weak self] idx in self?.onCopyFullPathTab?(idx) }
                 v.onRevealInFinder = { [weak self] idx in self?.onRevealInFinderTab?(idx) }

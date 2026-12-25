@@ -498,6 +498,10 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
         tabBar.onDropFileURLs = { [weak self] urls in self?.openDroppedFileURLs(urls) }
         rootView.onDropFileURLs = { [weak self] urls in self?.openDroppedFileURLs(urls) }
         tabBar.onCloseOtherTabs = { [weak self] idx in self?.closeOtherTabs(keeping: idx) }
+        tabBar.onCompareTab = { [weak self] idx in
+            guard let self = self, self.tabs.indices.contains(idx), idx != self.activeTabIndex else { return }
+            DiffWindowController.comparison.present(comparing: self.tabs[idx], with: self.activeTab)
+        }
         tabBar.onCopyFullPathTab = { [weak self] idx in self?.copyFullPathForTab(at: idx) }
         tabBar.onRevealInFinderTab = { [weak self] idx in self?.revealTabInFinder(at: idx) }
         tabBar.onOpenInTerminalTab = { [weak self] idx in self?.openTabFolderInTerminal(at: idx) }
@@ -1687,6 +1691,11 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
 
     @objc func showUnsavedChangesAction() {
         DiffWindowController.shared.present()
+    }
+
+    @objc func compareFilesAction() {
+        guard !tabs.isEmpty else { return }
+        DiffWindowController.comparison.present(comparing: nil, with: activeTab)
     }
 
     @objc func openDevUtilityAction() {

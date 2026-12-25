@@ -88,6 +88,38 @@ final class TypingBenchmark {
         log("  自動字下げとコメント: 確認済み")
     }
 
+    private func table(in view: NSView?) -> NSTableView? {
+        guard let view = view else { return nil }
+        if let t = view as? NSTableView { return t }
+        return view.subviews.lazy.compactMap { self.table(in: $0) }.first
+    }
+
+    /// 2 つのタブの比較
+    private func checkComparison(_ wc: MainWindowController, _ expect: (Bool, String) -> Void) {
+        for (name, text) in [("anzu_left.txt", "a\nb\nc\n"), ("anzu_right.txt", "a\nB\nc\nd\n")] {
+            let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(name)
+            try! text.write(to: url, atomically: true, encoding: .utf8)
+            wc.openFile(url: url, jumpLine: nil)
+        }
+        wc.compareFilesAction()
+        settle(0.6)
+        let win = DiffWindowController.comparison.window
+        let rows = table(in: win?.contentView)
+        expect(win?.title == "比較 — anzu_left.txt と anzu_right.txt", "比較の題名: \(win?.title ?? "")")
+        // a / b→B / c / +d / 末尾の空行
+        expect(rows?.numberOfRows == 5, "比較の行数: \(rows?.numberOfRows ?? -1)")
+        // 右のタブを直すと、自動で同じになる
+        wc.currentEditor.replaceAllPreservingUndo("a\nb\nc\n")
+        settle(1.0)
+        expect(rows?.numberOfRows == 0, "同じにした後の行数: \(rows?.numberOfRows ?? -1)")
+        // 比べていたタブを閉じても落ちない
+        for t in wc.tabs { t.markSaved() }
+        wc.closeCurrentTabAction()
+        settle(0.6)
+        DiffWindowController.comparison.closeWindow()
+        log("  2つのファイルの比較: 確認済み")
+    }
+
     /// 変わった行だけを更新した結果が、全体を作り直した結果と同じかを確かめる
     func check() {
         guard let wc = AppDelegate.shared?.windowControllers.first else { log("no window"); exit(1) }
@@ -167,6 +199,7 @@ final class TypingBenchmark {
         }
         SearchState.shared.config.query = ""
         checkCodeEditing(wc, expect)
+        checkComparison(wc, expect)
         log(failures == 0 ? "すべて一致" : "\(failures) 件の不一致")
         exit(failures == 0 ? 0 : 1)
     }
