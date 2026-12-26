@@ -291,7 +291,7 @@ enum SyntaxHighlighter {
 
         // 1. CSV / TSV Rainbow Column Mode
         if rainbowCSV || ext == "csv" || ext == "tsv" {
-            // v3.28.0: 列の色は RainbowColumns が、画面に出る行だけ描くときに決める。
+            // v4.0.0: 列の色は RainbowColumns が、画面に出る行だけ描くときに決める。
             // 以前は全部の列に色の属性を付けていたため、開くだけで長い時間がかかっていた
         } else if ext == "md" || ext == "markdown" {
             applyRegex("^#{1,6}\\s+.*$", to: textStorage, in: syntaxRange, color: isDark ? .systemOrange : NSColor(srgbRed: 0.76, green: 0.26, blue: 0.06, alpha: 1.0), font: boldFont, anchorsMatchLines: true)
@@ -303,7 +303,7 @@ enum SyntaxHighlighter {
             applyRegex("\"[^\"]*\"", to: textStorage, in: syntaxRange, color: isDark ? NSColor(srgbRed: 0.62, green: 0.88, blue: 0.55, alpha: 1.0) : NSColor(srgbRed: 0.10, green: 0.50, blue: 0.18, alpha: 1.0), font: nil)
             applyRegex("<!--[\\s\\S]*?-->", to: textStorage, in: syntaxRange, color: .systemGray, font: nil)
         } else if let language = CodeLanguage.forExtension(ext) {
-            // v3.28.0: 文字列とコメントを順に読み分ける (以前は「i--」の後ろもコメントの色になっていた)
+            // v4.0.0: 文字列とコメントを順に読み分ける (以前は「i--」の後ろもコメントの色になっていた)
             let target = NSRange(location: lines.location, length: syntaxRange.length)
             let keywordColor = isDark ? NSColor(srgbRed: 0.95, green: 0.55, blue: 0.78, alpha: 1.0) : NSColor(srgbRed: 0.60, green: 0.08, blue: 0.48, alpha: 1.0)
             for token in language.tokens(in: liveStorage.mutableString, range: target) {
@@ -363,7 +363,7 @@ enum SyntaxHighlighter {
         }
         textStorage.endEditing()
         if isFreshText {
-            // v3.28.0: 比べる相手がないので、そのまま渡す。代替フォントへの補正は、画面側が必要になった部分だけ行う。
+            // v4.0.0: 比べる相手がないので、そのまま渡す。代替フォントへの補正は、画面側が必要になった部分だけ行う。
             // 補正した後の属性を渡すと、日本語と英数字が細かく混ざる CSV では数万回の書き換えになっていた
             liveStorage.beginEditing()
             textStorage.enumerateAttributes(in: fullRange) { attrs, range, _ in

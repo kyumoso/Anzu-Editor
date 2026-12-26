@@ -1794,7 +1794,7 @@ final class FixedLineLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     private(set) var fixedLineHeight: CGFloat = 0
     private var fixedBaseline: CGFloat = 0
 
-    /// v3.28.0: CSV の列の色。nil なら色分けしない
+    /// v4.0.0: CSV の列の色。nil なら色分けしない
     var rainbow: RainbowColumns? { didSet { rainbowLine = nil } }
     /// 直前に描いた行の列の範囲。1 行の中で何度も呼ばれるので覚えておく
     private var rainbowLine: (range: NSRange, columns: [NSRange])?
@@ -2439,7 +2439,7 @@ final class AnzuTextView: NSTextView {
             super.insertText(nl, replacementRange: sel)
             return
         }
-        // v3.28.0: 前の行の字下げを引き継ぎ、開き括弧の後ろでは 1 段深くする
+        // v4.0.0: 前の行の字下げを引き継ぎ、開き括弧の後ろでは 1 段深くする
         let ns = string as NSString
         let lineStart = ns.lineRange(for: NSRange(location: sel.location, length: 0)).location
         var contentsEnd = 0
@@ -2996,7 +2996,7 @@ final class AnzuTextView: NSTextView {
         }
     }
 
-    /// v3.28.0: 選択した行 (選択がなければ現在行) のコメントを付け外しする
+    /// v4.0.0: 選択した行 (選択がなければ現在行) のコメントを付け外しする
     func toggleCommentOnSelectedLines() {
         boxSelection = nil; boxAnchor = nil; boxCursor = nil
         let ns = string as NSString

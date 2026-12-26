@@ -3,7 +3,7 @@ import Cocoa
 // MARK: - 差分ウィンドウ
 /// shared (⌃⌘S): 最後に保存した内容と、編集中の内容を左右に並べて表示する。
 /// 開いている間は、手前のエディタウィンドウで選んでいるタブに合わせて自動で更新する。
-/// comparison: 選んだ 2 つのタブやファイルを左右に並べて表示する (v3.28.0)。
+/// comparison: 選んだ 2 つのタブやファイルを左右に並べて表示する (v4.0.0)。
 final class DiffWindowController: NSWindowController, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
     static let shared = DiffWindowController(comparesTwoFiles: false)
     static let comparison = DiffWindowController(comparesTwoFiles: true)

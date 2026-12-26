@@ -1,6 +1,6 @@
 import Foundation
 
-// v3.28.0: プログラムのソースの色分け・見出し・自動字下げ・コメント切替。
+// v4.0.0: プログラムのソースの色分け・見出し・自動字下げ・コメント切替。
 // 画面に依存しない処理だけをここに置き、Tests/CodeLanguageTests で確かめる。
 
 enum CodeTokenKind {
