@@ -1,6 +1,6 @@
 import Foundation
 
-// v3.28.0: フォルダのファイル一覧の中身。画面に依存しないので、Tests/FileTreeTests で確かめる。
+// v4.0.0: フォルダのファイル一覧の中身。画面に依存しないので、Tests/FileTreeTests で確かめる。
 
 /// フォルダの中の 1 項目。子は、開かれたときに初めて読む (大きなフォルダでも一覧をすぐ出すため)
 final class FileNode {

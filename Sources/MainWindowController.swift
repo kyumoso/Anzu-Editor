@@ -104,7 +104,7 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
     private var previewOpenTabIDs: Set<UUID> = []
     private var previewInitializedTabIDs: Set<UUID> = []
 
-    // フォルダのファイル一覧 (v3.28.0)
+    // フォルダのファイル一覧 (v4.0.0)
     private var folderSidebar: FolderSidebarView?
     private let sidebarDivider = SidebarDividerView()
     private(set) var sidebarVisible = false
@@ -985,7 +985,7 @@ final class MainWindowController: NSWindowController, NSTextViewDelegate, NSWind
         let font = NSFont(name: prefs.fontName, size: fontSize) ?? NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
         let tabW = max(2, prefs.profile(for: tab.fileURL)?.tabWidth ?? 4)
 
-        // v3.28.0: 前のタブの本文に新しいフォントなどを適用しても捨てるだけなので、先に空にする
+        // v4.0.0: 前のタブの本文に新しいフォントなどを適用しても捨てるだけなので、先に空にする
         textView.string = ""
         for tv in [textView!, splitTextView!] {
             tv.applyEditorFont(font)
